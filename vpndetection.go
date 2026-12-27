@@ -175,10 +175,17 @@ func (m *middleware) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		m.next.ServeHTTP(rw, req)
 		return
 	}
+	// Nor is a trusted proxy's own, which its health checks come from.
+	if inRanges(ip, m.proxies) {
+		m.logger.warn("a request came from " + ip.String() + ", one of trustedProxies, and names no visitor in " +
+			"X-Forwarded-For, so it isn't checked")
+		m.next.ServeHTTP(rw, req)
+		return
+	}
 	found, err := m.source.lookup(ip.String())
 	if err != nil {
 		m.logger.failure(err)
-		if m.failClosed {
+		if m.failClosed && !m.log {
 			m.refuse(rw, req, ip.String(), []string{"unavailable"})
 			return
 		}

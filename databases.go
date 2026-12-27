@@ -31,8 +31,9 @@ type databases struct {
 	open []*databaseFile
 	// had is each database that was ever open, by its ID, and the path it was last at.
 	had map[string]string
-	// lost is an ID in had that no file holds now.
-	lost string
+	// lost is an ID in had that no file holds now, and sparesLost whether any such ID is one that spares people.
+	lost       string
+	sparesLost bool
 }
 
 type databaseFile struct {
@@ -71,12 +72,14 @@ func (d *databases) lookup(ip string) (*record, error) {
 	return d.answers.get(ip, func() (*record, error) {
 		address := parseIP(ip)
 		found := &record{flags: map[string]bool{}}
-		files, failure := d.current()
+		files, sparesLost, failure := d.current()
+		found.sparesLost = sparesLost
 		for _, file := range files {
 			fields, err := file.db.lookup(address)
 			if err != nil {
 				// Being written over where it lies. What it answers is unknown until it is whole again.
 				failure = unreadable(file.path, file.base)
+				found.sparesLost = found.sparesLost || spares(file.base)
 				continue
 			}
 			file.apply(fields, found)
@@ -109,17 +112,22 @@ func (f *databaseFile) apply(fields map[string]string, r *record) {
 	}
 }
 
-// current is the files as the folder has them now, and an error where one it had is gone.
-func (d *databases) current() ([]*databaseFile, error) {
+// current is the files as the folder has them now, whether one that spares people is gone, and an error where any is.
+func (d *databases) current() ([]*databaseFile, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if time.Since(d.checked) >= checkEvery {
 		d.refresh()
 	}
 	if d.lost != "" {
-		return d.open, unreadable(d.had[d.lost], d.lost)
+		return d.open, d.sparesLost, unreadable(d.had[d.lost], d.lost)
 	}
-	return d.open, nil
+	return d.open, false, nil
+}
+
+// spares is whether a database is there to let people in, whatever the others say of them.
+func spares(base string) bool {
+	return base == "relay_ip" || base == "bot_ip"
 }
 
 // refresh opens what is new or replaced in the folder. A new file that can't be read leaves the one it replaced in use,
@@ -175,9 +183,16 @@ func (d *databases) settle() {
 	sort.Slice(open, func(i, j int) bool { return open[i].path < open[j].path })
 	d.open = open
 	d.lost = ""
+	d.sparesLost = false
 	for base := range d.had {
-		if !held[base] && (d.lost == "" || base < d.lost) {
+		if held[base] {
+			continue
+		}
+		if d.lost == "" || base < d.lost {
 			d.lost = base
+		}
+		if spares(base) {
+			d.sparesLost = true
 		}
 	}
 }

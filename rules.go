@@ -28,21 +28,23 @@ func newRules(config *Config) (*rules, error) {
 	return r, nil
 }
 
-// Many of iCloud Private Relay's own addresses are on hosting networks or seen in proxy pools too, so neither counts
-// against one: the relay signal alone says what becomes of its people.
-var notForRelays = []string{"hosting", "pubproxy", "resproxy", "mobproxy", "dcproxy", "ispproxy"}
+// commonOnRelays are what many of iCloud Private Relay's addresses, and search engines' crawlers, are as well.
+var commonOnRelays = []string{"hosting", "pubproxy", "resproxy", "mobproxy", "dcproxy", "ispproxy"}
 
-// judge names the signals of block that a visitor matches. One the answer doesn't have never matches. A bot whose operator
-// vouches for its address is never refused, since search engines crawl from hosting networks.
+// judge names the signals of block that a visitor matches. One the answer doesn't have never matches. On a privacy relay
+// the relay signal alone says what becomes of its people, whatever else the address is. A bot whose operator vouches for
+// its address is never refused, since search engines crawl from hosting networks.
 func (r *rules) judge(found *record) []string {
 	if found.verifiedBot {
 		return nil
 	}
 	var matched []string
 	for _, signal := range r.block {
-		if found.flags[signal] && !(found.flags["relay"] && contains(notForRelays, signal)) {
-			matched = append(matched, signal)
+		if !found.flags[signal] || (found.flags["relay"] && signal != "relay") ||
+			(found.sparesLost && contains(commonOnRelays, signal)) {
+			continue
 		}
+		matched = append(matched, signal)
 	}
 	return matched
 }
@@ -62,7 +64,7 @@ func (r *rules) warn(found *record, logger *logger) {
 	}
 	if _, known := found.flags["relay"]; !known {
 		for _, signal := range r.block {
-			if contains(notForRelays, signal) {
+			if contains(commonOnRelays, signal) {
 				logger.warn(relaysUnknown)
 				break
 			}

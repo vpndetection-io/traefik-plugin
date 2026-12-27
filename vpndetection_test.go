@@ -210,6 +210,7 @@ func TestARuleThatCanNeverMatchIsNamedOnce(t *testing.T) {
 func TestRules(t *testing.T) {
 	relay := strings.NewReplacer(`"is_relay":false`, `"is_relay":true`, `"is_vpn":true`, `"is_vpn":false`).Replace(paid)
 	pooled := strings.NewReplacer(`"is_resproxy":false`, `"is_resproxy":true`, `"is_pubproxy":false`, `"is_pubproxy":true`).Replace(relay)
+	gateway := strings.Replace(paid, `"is_relay":false`, `"is_relay":true`, 1)
 	bot := strings.Replace(paid, `"bot":{}`, `"bot":{"provider":"google","verified":true}`, 1)
 	cases := []struct {
 		name, body, want string
@@ -221,6 +222,7 @@ func TestRules(t *testing.T) {
 		{"a relay on a hosting network", relay, "", func(c *Config) { c.Block = []string{"hosting"} }},
 		{"a relay", relay, "relay", func(c *Config) { c.Block = []string{"hosting", "relay"} }},
 		{"a relay in a proxy pool", pooled, "", func(c *Config) { c.Block = []string{"resproxy", "pubproxy", "hosting"} }},
+		{"a relay that is in VPN IP too", gateway, "", func(c *Config) { c.Block = []string{"vpn", "tor", "smtp", "hosting"} }},
 		{"a relay in a proxy pool, named", pooled, "relay", func(c *Config) { c.Block = []string{"resproxy", "relay"} }},
 		{"a verified bot", bot, "", func(c *Config) { c.Block = []string{"vpn", "hosting"} }},
 	}
@@ -591,6 +593,53 @@ func TestADatabaseThatIsLost(t *testing.T) {
 	}
 	if rw := visit(strict, "185.65.134.1:1", nil); rw.Code != http.StatusForbidden {
 		t.Errorf("without Tor IP, the rule on VPNs answered %d", rw.Code)
+	}
+}
+
+func TestNobodyIsRefusedOverALostRelayOrBotFile(t *testing.T) {
+	for lost, from := range map[string]string{"relay_ip_v1.mmdb": "172.225.46.65:1", "bot_ip_v1.mmdb": "66.249.66.1:1"} {
+		folder := t.TempDir()
+		for _, name := range []string{"hosting_ip_v1.mmdb", "vpn_ip_v1.mmdb", "relay_ip_v1.mmdb", "bot_ip_v1.mmdb"} {
+			put(t, folder, name, name, time.Now())
+		}
+		handler, _ := build(t, func(c *Config) { c.Databases, c.Block = folder, []string{"hosting"} })
+		vpns, _ := build(t, func(c *Config) { c.Databases, c.Block = folder, []string{"vpn"} })
+		if rw := visit(handler, "8.8.8.8:1", nil); rw.Code != http.StatusForbidden {
+			t.Errorf("with every file there, a server answered %d", rw.Code)
+		}
+		if err := os.Remove(filepath.Join(folder, lost)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(checkEvery + 100*time.Millisecond)
+		if rw := visit(handler, from, nil); rw.Code != http.StatusOK {
+			t.Errorf("without %s, %s answered %d", lost, from, rw.Code)
+		}
+		if rw := visit(vpns, "185.65.134.1:1", nil); rw.Code != http.StatusForbidden {
+			t.Errorf("without %s, a VPN answered %d", lost, rw.Code)
+		}
+	}
+}
+
+func TestLogRefusesNobody(t *testing.T) {
+	a := newAPI(t, paid)
+	a.status = 429
+	handler, behind := build(t, withAPI(a, func(c *Config) { c.Action, c.FailClosed, c.Block = "log", true, []string{"vpn"} }))
+	if rw := visit(handler, "185.65.134.1:1", nil); rw.Code != http.StatusOK || behind.got.Header.Get("X-VPNDetection-Error") != "quota_exceeded" {
+		t.Errorf("a failed lookup answered %d under log", rw.Code)
+	}
+}
+
+func TestATrustedProxysOwnRequestIsNotChecked(t *testing.T) {
+	a := newAPI(t, paid)
+	handler, _ := build(t, withAPI(a, func(c *Config) { c.Block, c.TrustedProxies = []string{"hosting"}, []string{"173.245.48.0/20"} }))
+	for _, forwarded := range []string{"", "unknown", "173.245.48.7"} {
+		rw := visit(handler, "173.245.48.9:1", map[string]string{"X-Forwarded-For": forwarded})
+		if rw.Code != http.StatusOK || a.count() != 0 {
+			t.Errorf("with %q the proxy's own request answered %d after %d lookups", forwarded, rw.Code, a.count())
+		}
+	}
+	if rw := visit(handler, "173.245.48.9:1", map[string]string{"X-Forwarded-For": "185.65.134.1"}); rw.Code != http.StatusForbidden {
+		t.Errorf("a visitor through it answered %d", rw.Code)
 	}
 }
 

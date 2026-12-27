@@ -15,6 +15,9 @@ type record struct {
 	// whether the answer says so at all.
 	verifiedBot bool
 	hasBots     bool
+	// sparesLost is whether the file that names the relays or the genuine bots was there and can't be read now, so
+	// that nobody is refused for what those are too.
+	sparesLost bool
 }
 
 // proxySignals are the proxies the X-VPNDetection-Proxy header answers for together.

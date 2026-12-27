@@ -104,7 +104,7 @@ With a load balancer or a CDN in front of Traefik, every request comes from that
             - 10.0.0.0/8
 ```
 
-The visitor is then the last address in `X-Forwarded-For` that isn't one of those. Traefik keeps that header only from the proxies it trusts itself, so name the same ranges in the entry point's `forwardedHeaders.trustedIPs`. Never name a range that isn't your proxy's, since anyone in it can claim any address. [Other proxies and CDNs](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) have their own ranges.
+The visitor is then the last address in `X-Forwarded-For` that isn't one of those. A request that names nobody there, such as a CDN's own health check, isn't checked. Traefik keeps that header only from the proxies it trusts itself, so name the same ranges in the entry point's `forwardedHeaders.trustedIPs`. Never name a range that isn't your proxy's, since anyone in it can claim any address. [Other proxies and CDNs](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) have their own ranges.
 
 ## Let them in, and ask for more
 
@@ -162,7 +162,7 @@ What `block` can name, what it takes from your key, and which of our databases a
 
 A signal that nothing answers never matches, and Traefik's output says so once an hour. The [pricing page](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) lists what each plan answers.
 
-- **Someone on a privacy relay is judged by `relay` alone.** Many of its addresses are also on hosting networks or in proxy pools, and those signals would refuse [iPhone users](https://docs.vpndetection.io/guides/relays?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) by the thousand.
+- **Someone on a privacy relay is judged by `relay` alone.** Many of its addresses are also on hosting networks, in proxy pools or in VPN IP, and those signals would refuse [iPhone users](https://docs.vpndetection.io/guides/relays?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) by the thousand. Turn `relay` on if you want them refused too.
 - **A crawler whose operator vouches for its address is never refused**, if your plan answers that or Bot IP is in the folder. Otherwise put the ranges that Google and Bing publish in `allowIps` before you name `hosting`, or your pages drop out of search.
 
 ## Settings
@@ -177,7 +177,7 @@ A signal that nothing answers never matches, and Traefik's output says so once a
 | `allowIps` | | addresses and ranges to leave alone, such as your office; they're never looked up |
 | `allowPaths` | | path prefixes to leave alone, such as `/webhooks/` |
 | `blockMessage` | | your own sentence for the page a refused visitor reads |
-| `failClosed` | `false` | `true` refuses everybody while no answer comes |
+| `failClosed` | `false` | `true` refuses everybody while no answer comes, unless `action` is `log` |
 | `forward` | `true` | whether the app gets the headers |
 | `timeoutMs` | `2500` | how long a lookup may hold up a request |
 | `cacheTtl` | `3600` | how many seconds an answer is kept |
@@ -211,7 +211,7 @@ http:
             - tor
 ```
 
-The files are rebuilt daily, so run the script from cron. A new one is in use within seconds, with no restart. Its name doesn't matter, because each file says itself which database it is. The proxy databases come in [windows of 1 to 90 days](https://docs.vpndetection.io/database?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin), and for the person who is here now, 1 day is the one to take.
+The files are rebuilt daily, so run the script from cron. A new one is in use within a minute, with no restart. Its name doesn't matter, because each file says itself which database it is. The proxy databases come in [windows of 1 to 90 days](https://docs.vpndetection.io/database?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin), and for the person who is here now, 1 day is the one to take.
 
 Keep Relay IP in the folder with any other file. Without it, `hosting` and the proxy signals refuse iPhone users too.
 
@@ -222,7 +222,7 @@ People get in unchecked, with the reason in `X-VPNDetection-Error`:
 - `network`: nothing came within `timeoutMs`. After three failures in a row the plugin stops asking for half a minute, so an outage slows a few visitors down and not everyone.
 - `quota_exceeded`: your [quota](https://docs.vpndetection.io/api/rate-limits?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin#past-your-quota) is used up.
 - `unauthorized`: the key isn't one we know.
-- `database`: a file that was in the folder is gone, or was written over where it lay. The other files still answer.
+- `database`: a file that was in the folder is gone, or was written over where it lay. The other files still answer, but without Relay IP or Bot IP nobody is refused for `hosting` or a proxy.
 
 An address is looked up once an hour, however many routers it visits and however often Traefik's configuration changes. A restart forgets the answers.
 

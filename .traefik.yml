@@ -1,0 +1,14 @@
+displayName: VPNDetection
+type: middleware
+import: github.com/vpndetection-io/traefik-plugin
+basePkg: vpndetection
+iconPath: .assets/icon.png
+
+summary: Refuse visitors who come through a VPN, Tor or a proxy on the routers you choose, or let them in and tell the service behind Traefik what they came through. By the VPNDetection API, or from its MMDB files on your own disk.
+
+# The catalog runs the plugin on this, with no key of its own: it looks no one up, since its visitors are private addresses.
+testData:
+  apiKey: YOUR_API_KEY
+  block:
+    - vpn
+    - tor

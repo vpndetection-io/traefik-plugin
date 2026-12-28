@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const userAgent = "vpndetection-traefik/1.0.2"
@@ -238,9 +239,14 @@ var dots = regexp.MustCompile("(?:^|[/\\\\])\x00?\\.\x00?\\.?\x00?(?:[/\\\\;?#\x
 
 var escape = regexp.MustCompile("(?i)%\x00?([0-9a-f])\x00?([0-9a-f])")
 
-// odd is a dot, a slash or a percent sign in a spelling some servers still read as one: %u002e, or a look-alike such as the
-// full-width dot.
-var odd = regexp.MustCompile("%[uU][0-9a-fA-F]{4}|[．／＼％․‥﹒﹨﹪∕⁄∖]")
+// lookAlikes are the characters that NFKC or Windows folds to ASCII, beside the full-width ones.
+var lookAlikes = map[rune]string{
+	'\u2024': ".", '\u2025': "..", '\ufe30': "..", '\ufe52': ".",
+	'\u2044': "/", '\u2215': "/", '\u2216': "\\", '\ufe68': "\\", '\u00a5': "\\", '\u20a9': "\\",
+	'\u037e': ";", '\ufe54': ";", '\ufe56': "?", '\ufe5f': "#", '\ufe6a': "%",
+}
+
+var wideEscape = regexp.MustCompile("(?i)%\x00?u(?:\x00?[0-9a-f]){4}")
 
 // blanks are control characters, spaces and DEL. A pattern and no strings.Map, which would lose a byte that is no letter.
 var blanks = regexp.MustCompile("[\x00- \x7f]+")
@@ -251,43 +257,104 @@ func evasive(url *url.URL) bool {
 	if strings.Contains(url.Path, "\\") || strings.Contains(strings.ToLower(url.EscapedPath()), "%2f") {
 		return true
 	}
-	path := url.Path
+	paths := []string{url.Path}
 	for round := 0; round < 4; round++ {
-		path = blanks.ReplaceAllString(path, "\x00")
-		bytes := strings.ReplaceAll(path, "\x00", "")
-		if dots.MatchString(path) || odd.MatchString(bytes) || overlong(bytes) {
-			return true
+		next := []string{}
+		for _, blanked := range paths {
+			path := blanks.ReplaceAllString(blanked, "\x00")
+			reads := []string{path}
+			// One server folds what the next takes as it stands, so both readings go on.
+			if folded := fold(path); folded != path {
+				reads = append(reads, folded)
+			}
+			for _, read := range reads {
+				if dots.MatchString(read) {
+					return true
+				}
+				decoded := escape.ReplaceAllStringFunc(read, func(found string) string {
+					code, _ := strconv.ParseUint(strings.ReplaceAll(found[1:], "\x00", ""), 16, 8)
+					return string([]byte{byte(code)})
+				})
+				if decoded != path && !contains(next, decoded) {
+					next = append(next, decoded)
+				}
+			}
 		}
-		decoded := escape.ReplaceAllStringFunc(path, func(found string) string {
-			code, _ := strconv.ParseUint(strings.ReplaceAll(found[1:], "\x00", ""), 16, 8)
-			return string([]byte{byte(code)})
-		})
-		if decoded == path {
+		if len(next) == 0 {
 			return false
 		}
-		path = decoded
+		paths = next
 	}
 	return true
 }
 
-// overlong is whether a path has bytes that open UTF-8 longer than it has to be, which some older servers still read: %c0%ae
-// is a dot to them, and so is %e0%80%ae. No character has such bytes.
-func overlong(path string) bool {
-	for i := 0; i < len(path); i++ {
-		next := byte(0)
-		if i+1 < len(path) {
-			next = path[i+1]
+// fold is a path with every odd spelling of an ASCII character that some server still reads as one put as that character:
+// %u002e, a look-alike such as the full-width dot, or UTF-8 longer than it has to be, such as %c0%ae.
+func fold(path string) string {
+	if strings.Contains(strings.ToLower(path), "u") {
+		path = wideEscape.ReplaceAllStringFunc(path, func(found string) string {
+			hex := strings.ReplaceAll(found, "\x00", "")
+			code, _ := strconv.ParseUint(hex[2:], 16, 16)
+			return string(rune(code))
+		})
+	}
+	if len(path) == len(strings.Map(ascii, path)) {
+		return path
+	}
+	var text strings.Builder
+	for i := 0; i < len(path); {
+		if path[i] < 0x80 {
+			text.WriteByte(path[i])
+			i++
+			continue
 		}
-		switch lead := path[i]; {
-		case lead == 0xc0 || lead == 0xc1 || lead >= 0xf5:
-			return true
-		case lead == 0xe0 && (next < 0xa0 || next > 0xbf):
-			return true
-		case lead == 0xf0 && (next < 0x90 || next > 0xbf):
-			return true
+		if short, width := overlong(path[i:]); width > 0 {
+			text.WriteByte(short)
+			i += width
+			continue
+		}
+		letter, width := utf8.DecodeRuneInString(path[i:])
+		if same, ok := lookAlikes[letter]; ok {
+			text.WriteString(same)
+		} else if letter >= 0xff01 && letter <= 0xff5e {
+			text.WriteByte(byte(letter - 0xff01 + '!'))
+		} else {
+			text.WriteString(path[i : i+width])
+		}
+		i += width
+	}
+	return text.String()
+}
+
+func ascii(letter rune) rune {
+	if letter < 0x80 {
+		return letter
+	}
+	return -1
+}
+
+// overlong is the ASCII character that a path opens with in more bytes of UTF-8 than it takes, and how many bytes that is, or
+// 0. It is read as a server does that checks neither the length nor that the later bytes are later bytes, so %e0%40%ae is a
+// dot too. A NUL in between counts as a byte first, and as nothing after.
+func overlong(path string) (byte, int) {
+	more := map[byte]int{0xc0: 1, 0xc1: 1, 0xe0: 2, 0xf0: 3, 0xf8: 4, 0xfc: 5}[path[0]]
+	if more == 0 {
+		return 0, 0
+	}
+	for _, skip := range []bool{false, true} {
+		code, found, i := int(path[0]&1), 0, 1
+		for ; i < len(path) && found < more && code < 0x80; i++ {
+			if path[i] == 0 && (skip || found == more-1) {
+				continue
+			}
+			code = code<<6 | int(path[i]&0x3f)
+			found++
+		}
+		if found == more && code < 0x80 {
+			return byte(code), i
 		}
 	}
-	return false
+	return 0, 0
 }
 
 func (m *middleware) refuse(rw http.ResponseWriter, req *http.Request, ip string, signals []string) {

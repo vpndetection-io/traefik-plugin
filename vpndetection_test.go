@@ -363,11 +363,15 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/%c0%ae%c0%ae/admin", "/health/%25u002e%25u002e/admin", "/health/..%e0%2580%25af", "/health/%25c%25000%25ae/admin",
 		"/health/%ef%bc%8e%ef%bc%8e/admin", "/health/..%ef%bc%8fadmin", "/health/%e0%40%ae%e0%40%ae/admin",
 		"/health/%e2%80%a5/admin", "/health/..%e2%88%95admin", "/health/%ef%b9%92%ef%b9%92/admin", "/health/..%ef%bc%852fadmin",
+		"/health/%ef%b8%b0/admin", "/health/%25%ef%bc%92e%25%ef%bc%92e/admin", "/health/..%c2%a5admin", "/health/..%ef%bc%9b/admin",
+		"/health/..%cd%be/admin", "/health/%e0%00%ae%e0%00%ae/admin", "/health/..%25uff0fadmin", "/health/..%f8%80%80%80%af",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
 	at("/health/v1%20.%20final.2", "185.65.134.1:1")
 	for _, target := range []string{"/health/caf%C3%A9", "/health/100%25", "/health/%D0%B0", "/health/%E0%A4%85", "/health/%F0%9F%98%80",
-		"/health/10%25de.png", "/health/100%25%20des.pdf", "/health/%E2%80%A6"} {
+		"/health/10%25de.png", "/health/100%25%20des.pdf", "/health/%E2%80%A6",
+		"/health/50%ef%bc%85.pdf", "/health/2026%ef%bc%8f12.pdf", "/health/1%e2%81%842.png", "/health/f%FCr", "/health/voil%E0",
+		"/health/sch%f6n", "/health/100%25%20feedback.pdf", "/health/%ef%bc%91%ef%bc%8e%e3%81%af.pdf", "/health/5%c2%a5.html"} {
 		at(target, "185.65.134.1:1")
 	}
 	if a.count() != 0 {

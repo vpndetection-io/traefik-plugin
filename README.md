@@ -104,7 +104,7 @@ With a load balancer or a CDN in front of Traefik, every request comes from that
             - 10.0.0.0/8
 ```
 
-The visitor is then the last address in `X-Forwarded-For` that isn't one of those. A request that names nobody there, such as a CDN's own health check, isn't checked. Traefik keeps that header only from the proxies it trusts itself, so name the same ranges in the entry point's `forwardedHeaders.trustedIPs`. Never name a range that isn't your proxy's, since anyone in it can claim any address. [Other proxies and CDNs](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) have their own ranges.
+The visitor is then the last address in `X-Forwarded-For` that isn't one of those. A request that names nobody there, such as a CDN's own health check, isn't checked. With a second proxy between the CDN and Traefik, the CDN's address is in the header and the health check is checked too, so put its path in `allowPaths`. Traefik keeps that header only from the proxies it trusts itself, so name the same ranges in the entry point's `forwardedHeaders.trustedIPs`. Never name a range that isn't your proxy's, since anyone in it can claim any address. [Other proxies and CDNs](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=traefik-plugin) have their own ranges.
 
 ## Let them in, and ask for more
 

@@ -16,7 +16,7 @@ func visitor(req *http.Request, proxies []*net.IPNet) (address net.IP, isOwn boo
 		host = req.RemoteAddr
 	}
 	ip := parseIP(host)
-	if ip == nil || !inRanges(ip, proxies) {
+	if ip == nil || !isProxy(ip, proxies) {
 		return ip, false
 	}
 	// A repeated header is one list, each line after the one before it.
@@ -29,11 +29,19 @@ func visitor(req *http.Request, proxies []*net.IPNet) (address net.IP, isOwn boo
 		}
 		ip = hop
 		isOwn = false
-		if !inRanges(ip, proxies) {
+		if !isProxy(ip, proxies) {
 			break
 		}
 	}
 	return ip, isOwn
+}
+
+// worker is where anybody's Cloudflare Worker calls from: in the ranges Cloudflare publishes for its proxies, and none.
+// https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip
+var worker = net.ParseIP("2a06:98c0:3600::103")
+
+func isProxy(ip net.IP, proxies []*net.IPNet) bool {
+	return !ip.Equal(worker) && inRanges(ip, proxies)
 }
 
 // parseIP reads an address without its zone, an IPv4-mapped one as the IPv4 address it carries.

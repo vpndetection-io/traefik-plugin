@@ -227,8 +227,8 @@ func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
 }
 
 // dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
-// the marks a path itself ends at. A NUL is nothing to one server and the end of the path to another, so it may stand
-// between any two characters and at either end.
+// the marks a path itself ends at. A NUL stands for any control character or space here, which is nothing to one server
+// and the end of the path to another, so it may stand between any two characters and at either end.
 var dots = regexp.MustCompile("(?:^|[/\\\\\x00])\x00?\\.\x00?\\.?\x00?(?:[/\\\\;?#\x00]|$)")
 
 var escape = regexp.MustCompile("(?i)%\x00?([0-9a-f])\x00?([0-9a-f])")
@@ -243,8 +243,7 @@ func evasive(url *url.URL) bool {
 	}
 	path := url.Path
 	for round := 0; round < 4; round++ {
-		// A URL parser drops a tab between two dots.
-		path = nuls.ReplaceAllString(strings.Map(printed, path), "\x00")
+		path = nuls.ReplaceAllString(strings.Map(blank, path), "\x00")
 		if dots.MatchString(path) {
 			return true
 		}
@@ -260,9 +259,9 @@ func evasive(url *url.URL) bool {
 	return true
 }
 
-func printed(r rune) rune {
-	if r != 0 && r <= ' ' {
-		return -1
+func blank(r rune) rune {
+	if r <= ' ' {
+		return 0
 	}
 	return r
 }

@@ -359,10 +359,10 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 	evasions := []string{
 		"/health/../admin", "/health/..%2Fadmin", "/health/%2e%2e/admin", `/health/..%5Cadmin`, "/health/..;/admin",
 		"/health/..;x=1/admin", "/health/%2e%09%2e/admin", "/health/..%00x", "/health/..%3f", "/health/%252e%252e/admin",
-		"/health/%252e%252e%00x", "/health/%25%30%30.%2500./admin", "/healt",
+		"/health/%252e%252e%00x", "/health/%25%30%30.%2500./admin", "/health/..%20HTTP/1.1%0d%0aX:", "/healt",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
-	at("/health/v1..2", "185.65.134.1:1")
+	at("/health/v1..2%20final", "185.65.134.1:1")
 	if a.count() != 0 {
 		t.Errorf("%d lookups of paths that lead nowhere else", a.count())
 	}
@@ -651,6 +651,32 @@ func TestATrustedProxysOwnRequestIsNotChecked(t *testing.T) {
 		if rw := visit(handler, "173.245.48.9:1", map[string]string{"X-Forwarded-For": forwarded}); rw.Code != http.StatusForbidden {
 			t.Errorf("a visitor on the proxy's own network, %q, answered %d", forwarded, rw.Code)
 		}
+	}
+}
+
+func TestACloudflareWorkerIsNoProxy(t *testing.T) {
+	proxies, err := parseRanges("trustedProxies", []string{"2a06:98c0::/29", "173.245.48.0/20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const worker = "2a06:98c0:3600::103"
+	for _, tt := range [][2]string{{"173.245.48.9:1", worker}, {"173.245.48.9:1", "8.8.8.8, " + worker}, {"[" + worker + "]:1", "8.8.8.8"}} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = tt[0]
+		req.Header.Set("X-Forwarded-For", tt[1])
+		if got, isOwn := visitor(req, proxies); got.String() != worker || isOwn {
+			t.Errorf("%s with %q is %s, own %t", tt[0], tt[1], got, isOwn)
+		}
+	}
+}
+
+func TestASampleReplacesNothing(t *testing.T) {
+	d := &databases{had: map[string]string{"vpn_ip": "vpn.mmdb"}, files: map[string]*databaseFile{
+		"a": {base: "vpn_ip_extended", db: &mmdb{kind: "internetdata vpn_ip_extended_v1.sample.mmdb"}},
+	}}
+	d.settle()
+	if d.lost != "vpn_ip" {
+		t.Errorf("lost is %q", d.lost)
 	}
 }
 

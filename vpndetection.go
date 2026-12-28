@@ -232,16 +232,17 @@ func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
 }
 
 // dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
-// the marks a path itself ends at. A NUL stands for any control character or space here, which is nothing to one server
-// and the end of the path to another, so it may stand between any two characters and after the last.
+// the marks a path itself ends at. A NUL stands here for any control character, space or DEL: nothing to one server and the
+// end of the path to another, so it may stand between any two characters and after the last.
 var dots = regexp.MustCompile("(?:^|[/\\\\])\x00?\\.\x00?\\.?\x00?(?:[/\\\\;?#\x00]|$)")
 
 var escape = regexp.MustCompile("(?i)%\x00?([0-9a-f])\x00?([0-9a-f])")
 
-// odd is a dot or a slash in a spelling no browser sends and some older servers still read: %u002e, or UTF-8 longer than it
-// has to be, such as %c0%ae.
-var odd = regexp.MustCompile("(?i)%(?:u[0-9a-f]{4}|c[01]|e0%[89]|f[08c]%8)")
+// odd is a dot, a slash or a percent sign in a spelling some servers still read as one: %u002e, or a look-alike such as the
+// full-width dot.
+var odd = regexp.MustCompile("%[uU][0-9a-fA-F]{4}|[．／＼％․‥﹒﹨﹪∕⁄∖]")
 
+// blanks are control characters, spaces and DEL. A pattern and no strings.Map, which would lose a byte that is no letter.
 var blanks = regexp.MustCompile("[\x00- \x7f]+")
 
 // evasive is whether a server can read a path as leading elsewhere: /webhooks/..%2Fadmin is /admin to many, and so is
@@ -253,7 +254,8 @@ func evasive(url *url.URL) bool {
 	path := url.Path
 	for round := 0; round < 4; round++ {
 		path = blanks.ReplaceAllString(path, "\x00")
-		if dots.MatchString(path) || odd.MatchString(spelled(path)) {
+		bytes := strings.ReplaceAll(path, "\x00", "")
+		if dots.MatchString(path) || odd.MatchString(bytes) || overlong(bytes) {
 			return true
 		}
 		decoded := escape.ReplaceAllStringFunc(path, func(found string) string {
@@ -268,20 +270,24 @@ func evasive(url *url.URL) bool {
 	return true
 }
 
-// spelled is a path for odd to read: every NUL left out, and each byte an earlier round decoded written as its escape again,
-// since a round of %e0%2580%25af holds only a part of one.
-func spelled(path string) string {
-	var text strings.Builder
+// overlong is whether a path has bytes that open UTF-8 longer than it has to be, which some older servers still read: %c0%ae
+// is a dot to them, and so is %e0%80%ae. No character has such bytes.
+func overlong(path string) bool {
 	for i := 0; i < len(path); i++ {
-		switch {
-		case path[i] == 0:
-		case path[i] >= 0x80:
-			text.WriteString("%" + strconv.FormatUint(uint64(path[i]), 16))
-		default:
-			text.WriteByte(path[i])
+		next := byte(0)
+		if i+1 < len(path) {
+			next = path[i+1]
+		}
+		switch lead := path[i]; {
+		case lead == 0xc0 || lead == 0xc1 || lead >= 0xf5:
+			return true
+		case lead == 0xe0 && (next < 0xa0 || next > 0xbf):
+			return true
+		case lead == 0xf0 && (next < 0x90 || next > 0xbf):
+			return true
 		}
 	}
-	return text.String()
+	return false
 }
 
 func (m *middleware) refuse(rw http.ResponseWriter, req *http.Request, ip string, signals []string) {

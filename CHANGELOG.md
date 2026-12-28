@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.3 - 2026-12-28
+
+### Fixes
+
+- Check a path under an `allowPaths` prefix that spells a dot or a slash with a look-alike, such as `/webhooks/%e2%80%a5/admin` or one with full-width dots: it was let through with no lookup, though some servers read `/admin` in it ([`0bbbe8e`](https://github.com/vpndetection-io/traefik-plugin/commit/0bbbe8e216f6d8023b0b616fd07502cf68bc32f8)), ([`8a1063d`](https://github.com/vpndetection-io/traefik-plugin/commit/8a1063dca513135841c2927fc90c377ccfb7f5b7))
+
 ## 1.0.2 - 2026-12-28
 
 ### Fixes

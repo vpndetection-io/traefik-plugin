@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const userAgent = "vpndetection-traefik/1.0.1"
+const userAgent = "vpndetection-traefik/1.0.2"
 
 // Config is the plugin's settings, as the README's Settings describes them.
 type Config struct {

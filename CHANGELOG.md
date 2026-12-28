@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.2 - 2026-12-28
+
+### Fixes
+
+- Check a path that steps out of `allowPaths` with a dot or a slash spelled the way some older servers still read, such as `/webhooks/%c0%ae%c0%ae/admin`: it was let through with no lookup ([`d7e40e5`](https://github.com/vpndetection-io/traefik-plugin/commit/d7e40e57cf0f23b9f38c2e8d7b599d61bd38d716))
+- Say in the log when a trusted proxy on a private address names no visitor. Nobody behind it was checked, and nothing said so ([`d7e40e5`](https://github.com/vpndetection-io/traefik-plugin/commit/d7e40e57cf0f23b9f38c2e8d7b599d61bd38d716)) ([`71787e9`](https://github.com/vpndetection-io/traefik-plugin/commit/71787e9872a97a860fd0ac473c66c51d50d85636))
+- Let a file name with a dot between two spaces through `allowPaths` with no lookup ([`c5bd7f1`](https://github.com/vpndetection-io/traefik-plugin/commit/c5bd7f1fde81809a026a1c4c16cef3615b392378))
+
 ## 1.0.1 - 2026-12-28
 
 ### Fixes

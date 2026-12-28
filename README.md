@@ -19,7 +19,7 @@ experimental:
   plugins:
     vpndetection:
       moduleName: github.com/vpndetection-io/traefik-plugin
-      version: v1.0.1
+      version: v1.0.2
 ```
 
 3. In a file of the dynamic configuration, give the sign-up form a router of its own:

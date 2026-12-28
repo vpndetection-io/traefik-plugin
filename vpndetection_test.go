@@ -359,10 +359,10 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 	evasions := []string{
 		"/health/../admin", "/health/..%2Fadmin", "/health/%2e%2e/admin", `/health/..%5Cadmin`, "/health/..;/admin",
 		"/health/..;x=1/admin", "/health/%2e%09%2e/admin", "/health/..%00x", "/health/..%3f", "/health/%252e%252e/admin",
-		"/health/%252e%252e%00x", "/health/%25%30%30.%2500./admin", "/health/..%20HTTP/1.1%0d%0aX:", "/healt",
+		"/health/%252e%252e%00x", "/health/%25%30%30.%2500./admin", "/health/..%20HTTP/1.1%0d%0aX:", "/health/..%7f/admin", "/healt",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
-	at("/health/v1..2%20final", "185.65.134.1:1")
+	at("/health/v1%20.%20final.2", "185.65.134.1:1")
 	if a.count() != 0 {
 		t.Errorf("%d lookups of paths that lead nowhere else", a.count())
 	}

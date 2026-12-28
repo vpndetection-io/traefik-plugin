@@ -360,9 +360,13 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/../admin", "/health/..%2Fadmin", "/health/%2e%2e/admin", `/health/..%5Cadmin`, "/health/..;/admin",
 		"/health/..;x=1/admin", "/health/%2e%09%2e/admin", "/health/..%00x", "/health/..%3f", "/health/%252e%252e/admin",
 		"/health/%252e%252e%00x", "/health/%25%30%30.%2500./admin", "/health/..%20HTTP/1.1%0d%0aX:", "/health/..%7f/admin", "/healt",
+		"/health/%c0%ae%c0%ae/admin", "/health/%25u002e%25u002e/admin", "/health/..%e0%2580%25af", "/health/%25c%25000%25ae/admin",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
 	at("/health/v1%20.%20final.2", "185.65.134.1:1")
+	for _, target := range []string{"/health/caf%C3%A9", "/health/100%25", "/health/%D0%B0", "/health/%E0%A4%85", "/health/%F0%9F%98%80"} {
+		at(target, "185.65.134.1:1")
+	}
 	if a.count() != 0 {
 		t.Errorf("%d lookups of paths that lead nowhere else", a.count())
 	}
@@ -652,6 +656,22 @@ func TestATrustedProxysOwnRequestIsNotChecked(t *testing.T) {
 			t.Errorf("a visitor on the proxy's own network, %q, answered %d", forwarded, rw.Code)
 		}
 	}
+}
+
+func TestAPrivateProxyThatNamesNobodyIsLogged(t *testing.T) {
+	a := newAPI(t, paid)
+	handler, _ := build(t, withAPI(a, func(c *Config) { c.TrustedProxies = []string{"10.0.0.0/8"} }))
+	if rw := visit(handler, "10.0.0.1:1", nil); rw.Code != http.StatusOK || a.count() != 0 {
+		t.Errorf("answered %d after %d lookups", rw.Code, a.count())
+	}
+	warned.mu.Lock()
+	defer warned.mu.Unlock()
+	for message := range warned.seen {
+		if strings.Contains(message, "a request from 10.0.0.1, one of trustedProxies") {
+			return
+		}
+	}
+	t.Error("the log doesn't say that the proxy names no visitor")
 }
 
 func TestACloudflareWorkerIsNoProxy(t *testing.T) {

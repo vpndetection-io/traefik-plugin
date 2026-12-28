@@ -172,16 +172,20 @@ func (s *shared) of(settings string, build func() (source, error)) (source, erro
 func (m *middleware) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	dropRecord(req.Header)
 	ip, isOwn := visitor(req, m.proxies)
-	// A private address is no visitor's: a health check's, or that of a proxy trustedProxies doesn't name.
-	if ip == nil || m.allowed(ip, req) || !isPublic(ip) {
+	if ip == nil || m.allowed(ip, req) {
 		m.next.ServeHTTP(rw, req)
 		return
 	}
-	// Nor is a trusted proxy's own, which its health checks come from. An address of its network that it names itself is a
-	// visitor's: what a CDN's customers run there calls from it.
+	// A trusted proxy's own address is no visitor's: its health checks come from it. An address of its network that it names
+	// itself is a visitor's: what a CDN's customers run there calls from it.
 	if isOwn {
 		m.logger.warn("a request from " + ip.String() + ", one of trustedProxies, names no visitor in X-Forwarded-For, so it " +
 			"isn't checked: where that's no health check, name the proxy in the entry point's forwardedHeaders.trustedIPs too")
+		m.next.ServeHTTP(rw, req)
+		return
+	}
+	// Nor is a private one: a health check's, or that of a proxy trustedProxies doesn't name.
+	if !isPublic(ip) {
 		m.next.ServeHTTP(rw, req)
 		return
 	}
@@ -233,7 +237,11 @@ var dots = regexp.MustCompile("(?:^|[/\\\\])\x00?\\.\x00?\\.?\x00?(?:[/\\\\;?#\x
 
 var escape = regexp.MustCompile("(?i)%\x00?([0-9a-f])\x00?([0-9a-f])")
 
-var nuls = regexp.MustCompile("\x00+")
+// odd is a dot or a slash in a spelling no browser sends and some older servers still read: %u002e, or UTF-8 longer than it
+// has to be, such as %c0%ae.
+var odd = regexp.MustCompile("(?i)%(?:u[0-9a-f]{4}|c[01]|e0%[89]|f[08c]%8)")
+
+var blanks = regexp.MustCompile("[\x00- \x7f]+")
 
 // evasive is whether a server can read a path as leading elsewhere: /webhooks/..%2Fadmin is /admin to many, and so is
 // /webhooks/%252e%252e/admin where an app behind another proxy decodes it once more.
@@ -243,8 +251,8 @@ func evasive(url *url.URL) bool {
 	}
 	path := url.Path
 	for round := 0; round < 4; round++ {
-		path = nuls.ReplaceAllString(strings.Map(blank, path), "\x00")
-		if dots.MatchString(path) {
+		path = blanks.ReplaceAllString(path, "\x00")
+		if dots.MatchString(path) || odd.MatchString(spelled(path)) {
 			return true
 		}
 		decoded := escape.ReplaceAllStringFunc(path, func(found string) string {
@@ -259,11 +267,20 @@ func evasive(url *url.URL) bool {
 	return true
 }
 
-func blank(r rune) rune {
-	if r <= ' ' || r == '\x7f' {
-		return 0
+// spelled is a path for odd to read: every NUL left out, and each byte an earlier round decoded written as its escape again,
+// since a round of %e0%2580%25af holds only a part of one.
+func spelled(path string) string {
+	var text strings.Builder
+	for i := 0; i < len(path); i++ {
+		switch {
+		case path[i] == 0:
+		case path[i] >= 0x80:
+			text.WriteString("%" + strconv.FormatUint(uint64(path[i]), 16))
+		default:
+			text.WriteByte(path[i])
+		}
 	}
-	return r
+	return text.String()
 }
 
 func (m *middleware) refuse(rw http.ResponseWriter, req *http.Request, ip string, signals []string) {

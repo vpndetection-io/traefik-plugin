@@ -658,20 +658,30 @@ func TestATrustedProxysOwnRequestIsNotChecked(t *testing.T) {
 	}
 }
 
-func TestAPrivateProxyThatNamesNobodyIsLogged(t *testing.T) {
+func TestAPrivateProxyThatNamesNobodyIsLoggedOnce(t *testing.T) {
 	a := newAPI(t, paid)
-	handler, _ := build(t, withAPI(a, func(c *Config) { c.TrustedProxies = []string{"10.0.0.0/8"} }))
-	if rw := visit(handler, "10.0.0.1:1", nil); rw.Code != http.StatusOK || a.count() != 0 {
-		t.Errorf("answered %d after %d lookups", rw.Code, a.count())
+	config := CreateConfig()
+	withAPI(a, func(c *Config) { c.TrustedProxies = []string{"10.0.0.0/8"} })(config)
+	handler, err := New(context.Background(), &site{}, config, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []string{"10.0.0.1:1", "10.0.0.2:1", "10.0.0.3:1"} {
+		if rw := visit(handler, from, nil); rw.Code != http.StatusOK || a.count() != 0 {
+			t.Errorf("%s answered %d after %d lookups", from, rw.Code, a.count())
+		}
 	}
 	warned.mu.Lock()
 	defer warned.mu.Unlock()
-	for message := range warned.seen {
-		if strings.Contains(message, "a request from 10.0.0.1, one of trustedProxies") {
-			return
+	said := 0
+	for about := range warned.seen {
+		if about == "private own" || strings.HasPrefix(about, "private a request from") {
+			said++
 		}
 	}
-	t.Error("the log doesn't say that the proxy names no visitor")
+	if said != 1 {
+		t.Errorf("said %d times that a proxy names no visitor", said)
+	}
 }
 
 func TestACloudflareWorkerIsNoProxy(t *testing.T) {

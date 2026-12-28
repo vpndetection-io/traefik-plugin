@@ -179,7 +179,8 @@ func (m *middleware) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	// A trusted proxy's own address is no visitor's: its health checks come from it. An address of its network that it names
 	// itself is a visitor's: what a CDN's customers run there calls from it.
 	if isOwn {
-		m.logger.warn("a request from " + ip.String() + ", one of trustedProxies, names no visitor in X-Forwarded-For, so it " +
+		// Said of one address for all of them: on a private network each pod and probe can come from another.
+		m.logger.warnOnce("own", "a request from "+ip.String()+", one of trustedProxies, names no visitor in X-Forwarded-For, so it "+
 			"isn't checked: where that's no health check, name the proxy in the entry point's forwardedHeaders.trustedIPs too")
 		m.next.ServeHTTP(rw, req)
 		return
@@ -322,7 +323,12 @@ func (l *logger) write(message string) {
 
 // warn says each message once an hour, since a misconfiguration is the same on every request.
 func (l *logger) warn(message string) {
-	if warned.first(l.name + " " + message) {
+	l.warnOnce(message, message)
+}
+
+// warnOnce says one of the messages about the same thing an hour, where each names something else.
+func (l *logger) warnOnce(about, message string) {
+	if warned.first(l.name + " " + about) {
 		l.write(message)
 	}
 }

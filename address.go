@@ -8,29 +8,32 @@ import (
 )
 
 // visitor is the address a request comes from: the connection's own, or, where that is a trusted proxy's, the last
-// address in X-Forwarded-For that isn't one. An address further left is whatever the visitor wrote there.
-func visitor(req *http.Request, proxies []*net.IPNet) net.IP {
+// address in X-Forwarded-For that isn't one. An address further left is whatever the visitor wrote there. A proxy that
+// names nobody there speaks for itself, as in a health check, and isOwn says so.
+func visitor(req *http.Request, proxies []*net.IPNet) (address net.IP, isOwn bool) {
 	host, _, err := net.SplitHostPort(req.RemoteAddr)
 	if err != nil {
 		host = req.RemoteAddr
 	}
 	ip := parseIP(host)
 	if ip == nil || !inRanges(ip, proxies) {
-		return ip
+		return ip, false
 	}
 	// A repeated header is one list, each line after the one before it.
 	hops := strings.Split(strings.Join(req.Header.Values("X-Forwarded-For"), ","), ",")
+	isOwn = true
 	for i := len(hops) - 1; i >= 0; i-- {
 		hop := parseHop(strings.TrimSpace(hops[i]))
 		if hop == nil {
-			return ip
+			break
 		}
 		ip = hop
+		isOwn = false
 		if !inRanges(ip, proxies) {
-			return ip
+			break
 		}
 	}
-	return ip
+	return ip, isOwn
 }
 
 // parseIP reads an address without its zone, an IPv4-mapped one as the IPv4 address it carries.

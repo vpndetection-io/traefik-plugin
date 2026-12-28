@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,16 +171,17 @@ func (s *shared) of(settings string, build func() (source, error)) (source, erro
 
 func (m *middleware) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	dropRecord(req.Header)
-	ip := visitor(req, m.proxies)
+	ip, isOwn := visitor(req, m.proxies)
 	// A private address is no visitor's: a health check's, or that of a proxy trustedProxies doesn't name.
 	if ip == nil || m.allowed(ip, req) || !isPublic(ip) {
 		m.next.ServeHTTP(rw, req)
 		return
 	}
-	// Nor is a trusted proxy's own, which its health checks come from.
-	if inRanges(ip, m.proxies) {
-		m.logger.warn("a request came from " + ip.String() + ", one of trustedProxies, and names no visitor in " +
-			"X-Forwarded-For, so it isn't checked")
+	// Nor is a trusted proxy's own, which its health checks come from. An address of its network that it names itself is a
+	// visitor's: what a CDN's customers run there calls from it.
+	if isOwn {
+		m.logger.warn("a request from " + ip.String() + ", one of trustedProxies, names no visitor in X-Forwarded-For, so it " +
+			"isn't checked: where that's no health check, name the proxy in the entry point's forwardedHeaders.trustedIPs too")
 		m.next.ServeHTTP(rw, req)
 		return
 	}
@@ -215,26 +218,53 @@ func (m *middleware) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 }
 
 func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
-	if !evasive(req.URL) {
-		for _, prefix := range m.allowPaths {
-			if strings.HasPrefix(req.URL.Path, prefix) {
-				return true
-			}
+	for _, prefix := range m.allowPaths {
+		if strings.HasPrefix(req.URL.Path, prefix) {
+			return !evasive(req.URL) || inRanges(ip, m.allowIPs)
 		}
 	}
 	return inRanges(ip, m.allowIPs)
 }
 
-// evasive is whether a server can read a path as leading elsewhere: /webhooks/..%2Fadmin is /admin to many.
+// dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
+// the marks a path itself ends at. A NUL is nothing to one server and the end of the path to another, so it may stand
+// between any two characters and at either end.
+var dots = regexp.MustCompile("(?:^|[/\\\\\x00])\x00?\\.\x00?\\.?\x00?(?:[/\\\\;?#\x00]|$)")
+
+var escape = regexp.MustCompile("(?i)%\x00?([0-9a-f])\x00?([0-9a-f])")
+
+var nuls = regexp.MustCompile("\x00+")
+
+// evasive is whether a server can read a path as leading elsewhere: /webhooks/..%2Fadmin is /admin to many, and so is
+// /webhooks/%252e%252e/admin where an app behind another proxy decodes it once more.
 func evasive(url *url.URL) bool {
-	for _, part := range strings.FieldsFunc(url.Path, func(r rune) bool { return r == '/' || r == '\\' }) {
-		// Java's servers read a part up to its first semicolon, so ..; is .. there.
-		part = strings.SplitN(part, ";", 2)[0]
-		if part == "." || part == ".." {
+	if strings.Contains(url.Path, "\\") || strings.Contains(strings.ToLower(url.EscapedPath()), "%2f") {
+		return true
+	}
+	path := url.Path
+	for round := 0; round < 4; round++ {
+		// A URL parser drops a tab between two dots.
+		path = nuls.ReplaceAllString(strings.Map(printed, path), "\x00")
+		if dots.MatchString(path) {
 			return true
 		}
+		decoded := escape.ReplaceAllStringFunc(path, func(found string) string {
+			code, _ := strconv.ParseUint(strings.ReplaceAll(found[1:], "\x00", ""), 16, 8)
+			return string([]byte{byte(code)})
+		})
+		if decoded == path {
+			return false
+		}
+		path = decoded
 	}
-	return strings.Contains(url.Path, "\\") || strings.Contains(strings.ToLower(url.EscapedPath()), "%2f")
+	return true
+}
+
+func printed(r rune) rune {
+	if r != 0 && r <= ' ' {
+		return -1
+	}
+	return r
 }
 
 func (m *middleware) refuse(rw http.ResponseWriter, req *http.Request, ip string, signals []string) {

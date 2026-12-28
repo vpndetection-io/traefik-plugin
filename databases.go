@@ -172,6 +172,9 @@ func (d *databases) refresh() {
 	d.settle()
 }
 
+// fuller is the database that answers all another does, and more: the other can go once this one is there.
+var fuller = map[string]string{"vpn_ip": "vpn_ip_extended"}
+
 // settle puts the files in order and finds a database that was open and isn't.
 func (d *databases) settle() {
 	open := make([]*databaseFile, 0, len(d.files))
@@ -185,7 +188,7 @@ func (d *databases) settle() {
 	d.lost = ""
 	d.sparesLost = false
 	for base := range d.had {
-		if held[base] {
+		if held[base] || held[fuller[base]] {
 			continue
 		}
 		if d.lost == "" || base < d.lost {

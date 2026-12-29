@@ -375,7 +375,12 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/..%25u00c0%25u00afadmin", "/health/..%25u012fadmin", "/health/..%e0%80%25qfadmin", "/health/%251u%251u/admin",
 		"/health/.%ed%a0%80./admin", "/health/.%f4%90%80%80./admin", "/health/.%c2%00%af./admin",
 		"/health/.%e2%80%8b./admin", "/health/.%c2%ad./admin", "/health/%25%e3%89%952e%25%e3%89%952e/admin",
-		"/health/" + strings.Repeat("a", 5000),
+		// A control byte decoded before the byte in front of it, a first byte with another's behind it, invisible characters,
+		// and look-alikes of two digits and of the letters an old decoder counts on to.
+		"/health/x%25c1%1c..%25c1%1c..%25c1%1cadmin", "/health/%c0%c0%ae%c0%c0%ae/admin", "/health/.%ef%b8%8f./admin",
+		"/health/.%f3%a0%84%80./admin", "/health/..%25%e2%91%b3/admin", "/health/%e2%85%9f../admin",
+		"/health/%c0%25%ef%bd%91e%c0%25%ef%bd%91e/admin", "/health/..%fc" + strings.Repeat("%c2%ad", 150) + "/admin",
+		"/health/" + strings.Repeat("a", 5000) + "/../../admin", "/health/%20" + strings.Repeat("a", 5000),
 	}
 	at("/health/a%00b", "185.65.134.1:1")
 	at("/health/v1%20.%20final.2", "185.65.134.1:1")
@@ -384,7 +389,9 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/50%ef%bc%85.pdf", "/health/2026%ef%bc%8f12.pdf", "/health/1%e2%81%842.png", "/health/f%FCr", "/health/voil%E0",
 		"/health/sch%f6n", "/health/100%25%20feedback.pdf", "/health/%ef%bc%91%ef%bc%8e%e3%81%af.pdf", "/health/5%c2%a5.html",
 		"/health/%c2%bd.pdf", "/health/%E0%20la%20carte.pdf", "/health/%C0%20propos.pdf", "/health/.well-known/x",
-		"/health/r%25C3%25A9sum%25C3%25A9.pdf", "/health/caf%25E9.pdf"} {
+		"/health/r%25C3%25A9sum%25C3%25A9.pdf", "/health/caf%25E9.pdf",
+		"/health/l%25u2019%25E9t%25E9.pdf", "/health/x%25E9y%25z%25u00e9w.pdf", "/health/d%25E9j%25E0%2520vu%2520%25u20AC%2520no%25EBl.pdf",
+		"/health/" + strings.Repeat("a", 5000)} {
 		at(target, "185.65.134.1:1")
 	}
 	if a.count() != 0 {

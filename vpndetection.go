@@ -267,43 +267,52 @@ var blanks = regexp.MustCompile(`[\x00- \x7f]`)
 
 var manyBlanks = regexp.MustCompile(`\x00{7,}`)
 
+const sixBlanks = "\x00\x00\x00\x00\x00\x00"
+
+// loneLeads are first bytes of a character with another's behind them, which a server may drop: %c0%c0%ae is a dot too.
+var loneLeads = regexp.MustCompile(`(?:[\x{c0}-\x{ff}]\x00*)+([\x{c0}-\x{ff}])`)
+
+// ordinary is a path with nothing to decode or to fold.
+var ordinary = regexp.MustCompile(`^[!-$&-~]*$`)
+
 const (
 	longest = 1024
 	rounds  = 6
-	// How many readings of one path, in all its rounds, are gone through: an interpreter takes some 10 ms over a long one.
-	readings = 8
+	// The most of a path's readings that is gone through together, each counted as 64 bytes at least: an interpreter takes
+	// some milliseconds over a long one.
+	work = 4 * longest
 )
 
 // evasive is whether a server can read a path as leading elsewhere: /webhooks/..%2Fadmin is /admin to many, and so is
-// /webhooks/%252e%252e/admin where an app behind another proxy decodes it once more. A path too long or too tangled to read
-// through counts as one that leads elsewhere.
+// /webhooks/%252e%252e/admin where an app behind another proxy decodes it once more. A path with escapes that is too long or
+// too tangled to read through counts as one that leads elsewhere.
 func evasive(url *url.URL) bool {
 	if strings.Contains(url.Path, "\\") || strings.Contains(strings.ToLower(url.EscapedPath()), "%2f") {
 		return true
+	}
+	// A token of any length reads one way.
+	if ordinary.MatchString(url.Path) {
+		return dots.MatchString(url.Path)
 	}
 	if len(url.Path) > longest {
 		return true
 	}
 	texts := []string{latin1(url.Path)}
-	read := 0
-	for round := 0; round < rounds && read+len(texts) <= readings; round++ {
-		read += len(texts)
+	seen := map[string]bool{texts[0]: true}
+	done := 0
+	for round := 0; round < rounds; round++ {
 		next := []string{}
 		for _, text := range texts {
-			plain := blank(text)
-			// One server folds what the next takes as it stands, or drops a byte that the next keeps, so all of them go on.
-			// Folded before the blanks as well: %c1%1c is a backslash whose second byte is a control character.
-			reads := []string{}
-			folded := []string{plain, fold(text, asLetter), fold(text, asByte), fold(plain, asLetter), fold(plain, asByte)}
-			for _, each := range folded {
-				read := blank(each)
-				for _, kept := range []string{read, strays.ReplaceAllStringFunc(read, orBlank)} {
-					if !contains(reads, kept) {
-						reads = append(reads, kept)
-					}
-				}
+			text = manyBlanks.ReplaceAllString(text, sixBlanks)
+			// No max here: the interpreter lacks it.
+			size := len(text)
+			if size < 64 {
+				size = 64
 			}
-			for _, read := range reads {
+			if done += size; done > work {
+				return true
+			}
+			for _, read := range readingsOf(text) {
 				if dots.MatchString(read) {
 					return true
 				}
@@ -314,7 +323,8 @@ func evasive(url *url.URL) bool {
 						low, _ := strconv.ParseUint(written[1:], 36, 8)
 						return asByte(high*16 + low)
 					})
-					if decoded != plain && !contains(next, decoded) {
+					if !seen[decoded] {
+						seen[decoded] = true
 						next = append(next, decoded)
 					}
 				}
@@ -328,25 +338,89 @@ func evasive(url *url.URL) bool {
 	return true
 }
 
-// fold is a path with every odd spelling of an ASCII character that some server still reads as one put as that character:
-// %u002e, a look-alike such as the full-width dot, or UTF-8 longer than it has to be, such as %c0%ae.
+// readingsOf are the ways that servers read a text before they decode it. One folds what the next takes as it stands, or
+// drops a byte that the next keeps. It is folded with its control characters too, since %c1%1c is a backslash whose second
+// byte is one, and they stay in for the next round, where the first byte may only then be decoded.
+func readingsOf(text string) []string {
+	reads := []string{}
+	add := func(read string) {
+		if !contains(reads, read) {
+			reads = append(reads, read)
+		}
+	}
+	add(text)
+	add(blank(text))
+	add(loneLeads.ReplaceAllString(text, "\x00${1}"))
+	for _, start := range append([]string{}, reads...) {
+		for _, wide := range []func(code uint64) string{asLetter, asByte} {
+			folded := fold(start, wide)
+			add(folded)
+			add(cutShort(folded))
+		}
+	}
+	for _, read := range append([]string{}, reads...) {
+		blanked := blank(read)
+		add(blanked)
+		add(strays.ReplaceAllStringFunc(blanked, orBlank))
+	}
+	return reads
+}
+
+// fold is a text with each %u002e and each look-alike, such as the full-width dot, put as the character it stands for.
 func fold(text string, wide func(code uint64) string) string {
 	text = wideEscape.ReplaceAllStringFunc(text, func(found string) string {
 		code, _ := strconv.ParseUint(strings.ReplaceAll(found, "\x00", "")[2:], 16, 16)
 		return wide(code)
 	})
-	text = letters.ReplaceAllStringFunc(text, func(found string) string {
-		if same, ok := lookAlikes[character(found)]; ok {
+	return letters.ReplaceAllStringFunc(text, func(found string) string {
+		letter := character(found)
+		if unseen(letter) {
+			return "\x00"
+		}
+		if same, ok := lookAlikes[letter]; ok {
 			return same
 		}
 		return found
 	})
+}
+
+// cutShort is a text with each ASCII character that is written in more bytes than it takes, such as %c0%ae, put as that
+// character.
+func cutShort(text string) string {
 	return overlong.ReplaceAllStringFunc(text, func(found string) string {
 		parts := overlong.FindStringSubmatch(found)
 		high := []rune(strings.Join(parts[1:6], ""))
 		last := []rune(parts[6])
 		return string((high[0]&1)<<6 | last[0]&0x3f)
 	})
+}
+
+// lookAlikes is what each character in looks reads as.
+var lookAlikes = readAs(looks)
+
+func readAs(looks map[string]string) map[rune]string {
+	read := map[rune]string{}
+	for same, letters := range looks {
+		for _, letter := range letters {
+			read[letter] = same
+		}
+	}
+	return read
+}
+
+// unseen is whether a character shows nothing, by Unicode's Default_Ignorable_Code_Point and the control characters past
+// ASCII. A server may drop one.
+func unseen(letter rune) bool {
+	for _, each := range [][2]rune{
+		{0x80, 0x9f}, {0xad, 0xad}, {0x34f, 0x34f}, {0x61c, 0x61c}, {0x115f, 0x1160}, {0x17b4, 0x17b5}, {0x180b, 0x180f},
+		{0x200b, 0x200f}, {0x202a, 0x202e}, {0x2060, 0x206f}, {0x3164, 0x3164}, {0xfe00, 0xfe0f}, {0xfeff, 0xfeff},
+		{0xffa0, 0xffa0}, {0xfff0, 0xfff8}, {0x1bca0, 0x1bca3}, {0x1d173, 0x1d17a}, {0xe0000, 0xe0fff},
+	} {
+		if letter >= each[0] && letter <= each[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // asLetter is what %u00af names, in UTF-8, as one server writes it.
@@ -362,7 +436,7 @@ func asByte(code uint64) string {
 // blank is a text with each control character, space and DEL as a NUL, and no more of them in a row than a character has
 // bytes.
 func blank(text string) string {
-	return manyBlanks.ReplaceAllString(blanks.ReplaceAllString(text, "\x00"), "\x00\x00\x00\x00\x00\x00")
+	return manyBlanks.ReplaceAllString(blanks.ReplaceAllString(text, "\x00"), sixBlanks)
 }
 
 // orBlank is a NUL for a stray byte, and any whole character as it stands.

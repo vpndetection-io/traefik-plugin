@@ -22,7 +22,7 @@ import (
 	"unicode/utf8"
 )
 
-const userAgent = "vpndetection-traefik/1.0.3"
+const userAgent = "vpndetection-traefik/1.0.4"
 
 // Config is the plugin's settings, as the README's Settings describes them.
 type Config struct {

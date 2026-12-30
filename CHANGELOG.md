@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.5 - 2026-12-30
+
+### Fixes
+
+- Read any path under `allowPaths` in milliseconds. One request with a crafted path, which Traefik takes up to a megabyte long, could keep it busy ([`8d01498`](https://github.com/vpndetection-io/traefik-plugin/commit/8d014987c9e18299404edc689490addfcd2ec614), [`81b3b8b`](https://github.com/vpndetection-io/traefik-plugin/commit/81b3b8bc752bf01e8b96aaef5c4b3b0f40416f57), [`c51840e`](https://github.com/vpndetection-io/traefik-plugin/commit/c51840e450a78278b69f768290315c08859bb02f))
+- Look up more paths that can step out of `allowPaths`, such as `/health/..%E9admin`. They were let through with no lookup, though some servers read `/admin` or its parent folder in them ([`8d01498`](https://github.com/vpndetection-io/traefik-plugin/commit/8d014987c9e18299404edc689490addfcd2ec614), [`81b3b8b`](https://github.com/vpndetection-io/traefik-plugin/commit/81b3b8bc752bf01e8b96aaef5c4b3b0f40416f57), [`c51840e`](https://github.com/vpndetection-io/traefik-plugin/commit/c51840e450a78278b69f768290315c08859bb02f))
+- Leave more ordinary names alone under `allowPaths`. One such as `. notes.txt` or `5¥. Sale.pdf` was looked up, and its visitor could be refused ([`8d01498`](https://github.com/vpndetection-io/traefik-plugin/commit/8d014987c9e18299404edc689490addfcd2ec614), [`81b3b8b`](https://github.com/vpndetection-io/traefik-plugin/commit/81b3b8bc752bf01e8b96aaef5c4b3b0f40416f57), [`c51840e`](https://github.com/vpndetection-io/traefik-plugin/commit/c51840e450a78278b69f768290315c08859bb02f))
+
 ## 1.0.4 - 2026-12-29
 
 ### Fixes

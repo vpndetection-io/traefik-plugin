@@ -237,13 +237,14 @@ func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
 
 // dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
 // the marks a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one
-// server and the end of the path to another, so any number may stand between two characters and after the last.
-var dots = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*\.?\x00*(?:[/\\;?#\x00]|$)`)
+// server and the end of the path to another, so any number may stand between two characters and after the last. After a lone
+// dot it is no end, since ". Notes.txt" steps nowhere.
+var dots = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*(?:\.\x00*(?:[/\\;?#\x00]|$)|[/\\;?#]|$)`)
 
 var escape = regexp.MustCompile(`(?i)%\x00*([0-9a-f])\x00*([0-9a-f])`)
 
-// stepUp is a step up alone, for a text read more loosely: \xc9. Dupont.pdf with its stray byte out is no step in place, nor
-// is 50%if. b.pdf, where %if is a slash to a decoder that counts on past F.
+// stepUp is a step up alone, for a text read more loosely: \xc9./x with its stray byte out is no step in place, nor is
+// 50%if./b, where %if is a slash to a decoder that counts on past F.
 var stepUp = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*\.\x00*(?:[/\\;?#\x00]|$)`)
 
 // wideEscapes are %u002e, several together, since a character past U+FFFF is written as two.
@@ -281,14 +282,19 @@ var loneLeads = regexp.MustCompile(`(?:[\x{c0}-\x{ff}]\x00*)+([\x{c0}-\x{ff}])`)
 // unused are the bytes that UTF-8 never had a use for, which one may drop too: %c0%ff%ae.
 var unused = regexp.MustCompile(`[\x{f5}-\x{f7}\x{fe}\x{ff}]`)
 
+// retired are those and the ones of its five and six byte forms, which it has no use for any more.
+var retired = regexp.MustCompile(`[\x{f5}-\x{ff}]`)
+
 // ordinary is a path with nothing to decode or to fold.
 var ordinary = regexp.MustCompile(`^[!-$&-~]*$`)
 
 const (
 	rounds = 6
-	// The most of a path's readings that is gone through together, in characters, each counted as 64 at least: an
-	// interpreter takes some milliseconds over a long one.
-	work = 4096
+	// The longest path with escapes that is read, in bytes.
+	longest = 4096
+	// The most of a path's readings that is gone through together, in bytes: an interpreter takes some milliseconds over
+	// a long one.
+	work = 32768
 )
 
 // reading is a text as some server reads it, and the pattern of a step out in it.
@@ -304,6 +310,12 @@ func evasive(url *url.URL) bool {
 	if strings.Contains(url.Path, "\\") || strings.Contains(strings.ToLower(url.EscapedPath()), "%2f") {
 		return true
 	}
+	if ordinary.MatchString(url.Path) {
+		return dots.MatchString(url.Path)
+	}
+	if len(url.Path) > longest {
+		return true
+	}
 	if settled(url.Path) {
 		return dots.MatchString(url.Path)
 	}
@@ -314,15 +326,14 @@ func evasive(url *url.URL) bool {
 		next := []reading{}
 		for _, from := range texts {
 			text := manyBlanks.ReplaceAllString(from.text, sixBlanks)
-			// No max here: the interpreter lacks it.
-			size := utf8.RuneCountInString(text)
-			if size < 64 {
-				size = 64
+			reads := readingsOf(text, from.step, work-done)
+			for _, read := range reads {
+				done += len(read.text)
 			}
-			if done += size; done > work {
+			if done > work {
 				return true
 			}
-			for _, read := range readingsOf(text, from.step) {
+			for _, read := range reads {
 				if read.step.MatchString(read.text) {
 					return true
 				}
@@ -363,9 +374,6 @@ func evasive(url *url.URL) bool {
 
 // settled is whether a path holds nothing to decode or to fold, which a name in any alphabet can say, at any length.
 func settled(path string) bool {
-	if ordinary.MatchString(path) {
-		return true
-	}
 	if !utf8.ValidString(path) || strings.Contains(path, "%") || blanks.MatchString(path) {
 		return false
 	}
@@ -383,23 +391,40 @@ func settled(path string) bool {
 // readingsOf are the ways that servers read a text before they decode it. One folds what the next takes as it stands, or
 // drops a byte that the next keeps. It is folded with its control characters too, since %c1%1c is a backslash whose second
 // byte is one, and they stay in for the next round, where the first byte may only then be decoded.
-func readingsOf(text string, step *regexp.Regexp) []reading {
+//
+// It stops once they hold more than most bytes, which is more than evasive goes through.
+func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 	texts := []string{}
+	held := 0
 	add := func(read string) {
-		if !contains(texts, read) {
+		if held <= most && !contains(texts, read) {
 			texts = append(texts, read)
+			held += len(read)
 		}
 	}
 	add(text)
 	add(blank(text))
-	add(loneLeads.ReplaceAllString(text, "\x00${1}"))
-	add(unused.ReplaceAllString(text, "\x00"))
 	for _, start := range append([]string{}, texts...) {
-		for _, wide := range []func(codes []uint16) string{asLetters, asBytes} {
-			folded := fold(start, wide)
-			add(folded)
-			add(cutShort(folded))
+		add(widen(start, asLetters))
+		add(widen(start, asBytes))
+	}
+	for _, start := range append([]string{}, texts...) {
+		for _, bytes := range []*regexp.Regexp{nil, unused, retired} {
+			kept := start
+			if bytes != nil {
+				kept = bytes.ReplaceAllString(start, "\x00")
+			}
+			add(kept)
+			add(loneLeads.ReplaceAllString(kept, "\x00${1}"))
 		}
+	}
+	for _, start := range append([]string{}, texts...) {
+		if held > most {
+			break
+		}
+		folded := fold(start)
+		add(folded)
+		add(cutShort(folded))
 	}
 	for _, read := range append([]string{}, texts...) {
 		add(blank(read))
@@ -409,17 +434,20 @@ func readingsOf(text string, step *regexp.Regexp) []reading {
 		reads = append(reads, reading{read, step})
 	}
 	for _, read := range append([]string{}, texts...) {
-		if strayless := strays.ReplaceAllStringFunc(read, orNothing); !contains(texts, strayless) {
-			texts = append(texts, strayless)
+		if held > most {
+			break
+		}
+		if strayless := strays.ReplaceAllStringFunc(read, orBlank); !contains(texts, strayless) {
+			add(strayless)
 			reads = append(reads, reading{strayless, stepUp})
 		}
 	}
 	return reads
 }
 
-// fold is a text with each %u002e and each look-alike, such as the full-width dot, put as the character it stands for.
-func fold(text string, wide func(codes []uint16) string) string {
-	text = wideEscapes.ReplaceAllStringFunc(text, func(found string) string {
+// widen is a text with each %u002e put as the character it stands for.
+func widen(text string, wide func(codes []uint16) string) string {
+	return wideEscapes.ReplaceAllStringFunc(text, func(found string) string {
 		codes := []uint16{}
 		for _, hex := range strings.Split(strings.ToLower(strings.ReplaceAll(found, "\x00", ""))[2:], "%u") {
 			code, _ := strconv.ParseUint(hex, 16, 16)
@@ -427,6 +455,10 @@ func fold(text string, wide func(codes []uint16) string) string {
 		}
 		return wide(codes)
 	})
+}
+
+// fold is a text with each look-alike, such as the full-width dot, put as the character it is taken for.
+func fold(text string) string {
 	return letters.ReplaceAllStringFunc(text, func(found string) string {
 		letter := character(found)
 		if letter >= 0xe0000 && letter <= 0xe0fff {
@@ -474,9 +506,10 @@ func readAs(looks map[string]string) map[rune]string {
 	return read
 }
 
-// asLetters is what %u00af names, in UTF-8, as one server writes it.
+// asLetters is what %u00af names, in UTF-8, as one server writes it. Half of a character past U+FFFF is no letter, and one
+// may drop it.
 func asLetters(codes []uint16) string {
-	return latin1(string(utf16.Decode(codes)))
+	return latin1(strings.ReplaceAll(string(utf16.Decode(codes)), "\ufffd", "\x00"))
 }
 
 // asBytes is what %u00af names, cut to a byte, as another does.
@@ -494,10 +527,10 @@ func blank(text string) string {
 	return manyBlanks.ReplaceAllString(blanks.ReplaceAllString(text, "\x00"), sixBlanks)
 }
 
-// orNothing is nothing for a stray byte, and any whole character as it stands.
-func orNothing(found string) string {
+// orBlank is a NUL for a stray byte, and any whole character as it stands.
+func orBlank(found string) string {
 	if utf8.RuneCountInString(found) == 1 {
-		return ""
+		return "\x00"
 	}
 	return found
 }

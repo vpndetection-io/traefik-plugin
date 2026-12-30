@@ -527,13 +527,14 @@ func asBytes(codes []uint16) string {
 	return string(each)
 }
 
-// asWholeBytes is that without the halves of characters past U+FFFF.
+// asWholeBytes is that with a NUL for each half of a character past U+FFFF.
 func asWholeBytes(codes []uint16) string {
 	whole := []uint16{}
 	for _, code := range codes {
-		if code < 0xd800 || code > 0xdfff {
-			whole = append(whole, code)
+		if code >= 0xd800 && code <= 0xdfff {
+			code = 0
 		}
+		whole = append(whole, code)
 	}
 	return asBytes(whole)
 }

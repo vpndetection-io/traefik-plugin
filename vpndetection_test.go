@@ -387,7 +387,7 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		// Half of a character past U+FFFF, both kinds of byte that a server may drop, and one it reads the path no further than.
 		"/health/.%25ud841./admin", "/health/%c0%c0%ff%ae%c0%c0%ff%ae/admin", "/health/%c0%f8%ae%c0%f8%ae/admin",
 		"/health/%25u00c0%25u00c0%25u00ae%25u00c0%25u00c0%25u00ae/admin", "/health/..%E9admin",
-		"/health/%25u00c0%25ud841%25u00ae%25u00c0%25ud841%25u00ae/admin",
+		"/health/%25u00c0%25ud841%25u00ae%25u00c0%25ud841%25u00ae/admin", "/health/%25u00c0%25u00ae%25u00c0%25u00ae%25ud841x",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
 	at("/health/v1%20.%20final.2", "185.65.134.1:1")

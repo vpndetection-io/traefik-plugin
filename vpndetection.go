@@ -264,8 +264,11 @@ var letters = regexp.MustCompile(strings.ReplaceAll(letter, "N", `\x00*`))
 // strays are those characters written whole, and each byte that is part of none.
 var strays = regexp.MustCompile(strings.ReplaceAll(letter, "N", "") + `|[\x{80}-\x{ff}]`)
 
-// cutStep is a step up with a stray byte behind it, marked, which a server may read the path no further than.
-var cutStep = regexp.MustCompile(`((?:^|[/\\])\x00*\.\x00*\.\x00*)\x{100}`)
+// cutStep is a step up with a stray byte behind it, which a server may read the path no further than. Each is marked, the
+// later byte of a character apart from a first one, since .\x80.\xe9 may lose the one between its dots and end at the other.
+var cutStep = regexp.MustCompile(`((?:^|[/\\])[\x00\x{101}]*\.[\x00\x{101}]*\.[\x00\x{101}]*)[\x{100}\x{101}]`)
+
+var marks = strings.NewReplacer("\u0100", "", "\u0101", "")
 
 // overlong is ASCII in more bytes of UTF-8 than it takes, %c0%ae, as a server reads it that checks neither the length nor
 // that the later bytes are later bytes: %e0%40%ae is a dot too.
@@ -443,7 +446,7 @@ func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 		}
 		// Between and before the dots a stray byte is dropped alone: \xc9.\xc9.\xc9tude.pdf is a name.
 		marked := cutStep.ReplaceAllString(strays.ReplaceAllStringFunc(read, orMarked), "${1}\x00")
-		if strayless := strings.ReplaceAll(marked, "\u0100", ""); !contains(texts, strayless) {
+		if strayless := marks.Replace(marked); !contains(texts, strayless) {
 			add(strayless)
 			reads = append(reads, reading{strayless, stepUp})
 		}
@@ -527,16 +530,10 @@ func asBytes(codes []uint16) string {
 	return string(each)
 }
 
-// asWholeBytes is that with a NUL for each half of a character past U+FFFF.
+// asWholeBytes is that with a NUL for half of a character past U+FFFF.
 func asWholeBytes(codes []uint16) string {
-	whole := []uint16{}
-	for _, code := range codes {
-		if code >= 0xd800 && code <= 0xdfff {
-			code = 0
-		}
-		whole = append(whole, code)
-	}
-	return asBytes(whole)
+	whole := strings.ReplaceAll(string(utf16.Decode(codes)), "\ufffd", "\x00")
+	return asBytes(utf16.Encode([]rune(whole)))
 }
 
 // blank is a text with each control character, space and DEL as a NUL, and no more of them in a row than a character has
@@ -547,10 +544,13 @@ func blank(text string) string {
 
 // orMarked is a mark for a stray byte, and any whole character as it stands.
 func orMarked(found string) string {
-	if utf8.RuneCountInString(found) == 1 {
-		return "\u0100"
+	if utf8.RuneCountInString(found) > 1 {
+		return found
 	}
-	return found
+	if found < "\u00c0" {
+		return "\u0101"
+	}
+	return "\u0100"
 }
 
 // character is the one that a match of letter spells.

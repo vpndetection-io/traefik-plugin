@@ -388,6 +388,9 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/.%25ud841./admin", "/health/%c0%c0%ff%ae%c0%c0%ff%ae/admin", "/health/%c0%f8%ae%c0%f8%ae/admin",
 		"/health/%25u00c0%25u00c0%25u00ae%25u00c0%25u00c0%25u00ae/admin", "/health/..%E9admin",
 		"/health/.%80.%E9admin", "/health/%80..%E9admin", "/health/..%80admin",
+		"/health/.%C2.%E9admin", "/health/%E9..%E9admin", "/health/.%E2%80.%E9admin", "/health/%80.%80.%E9admin",
+		"/health/.%25ud841%25udc41./admin", "/health/..%25ud83d%25ude00admin",
+		"/health/%25u00c0%25ud841%25udc41%25u00ae%25u00c0%25ud841%25udc41%25u00ae/admin",
 		"/health/%25u00c0%25ud841%25u00ae%25u00c0%25ud841%25u00ae/admin", "/health/%25u00c0%25u00ae%25u00c0%25u00ae%25ud841x",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
@@ -402,6 +405,7 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/.%E9t%E9/x.pdf", "/health/%C9.%20Zola.pdf", "/health/50%25if.%20b.pdf",
 		"/health/%C0.%C1.%C8.pdf", "/health/%C9.%C9.%C9tude.pdf",
 		"/health/%25uD83D%25uDE00.%25uD83D%25uDE00.%25uD83D%25uDE00x.pdf",
+		"/health/%8A.%8A.%8Akoda.pdf", "/health/%B2.%B2.%B2%E2%E0%ED.pdf",
 		"/health/5%C2%A5.%20Sale.pdf", "/health/.%20notes.txt", "/health/%25u042E%25u0410%25u0420.pdf",
 		"/health/" + strings.Repeat("%E6%97%A5", 200) + "%20%ef%bc%91.pdf", "/health/" + strings.Repeat("%D0%B0", 512),
 		"/health/" + strings.Repeat("a", 1100) + "%20b.pdf", "/health/" + strings.Repeat("a", 5000)} {

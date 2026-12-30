@@ -264,17 +264,24 @@ var letters = regexp.MustCompile(strings.ReplaceAll(letter, "N", `\x00*`))
 // strays are those characters written whole, and each byte that is part of none.
 var strays = regexp.MustCompile(strings.ReplaceAll(letter, "N", "") + `|[\x{80}-\x{ff}]`)
 
-// cutStep is a step up with a stray byte behind it, which a server may read the path no further than. Each is marked, the
-// later byte of a character apart from a first one, since .\x80.\xe9 may lose the one between its dots and end at the other.
-var cutStep = regexp.MustCompile(`((?:^|[/\\])[\x00\x{101}]*\.[\x00\x{101}]*\.[\x00\x{101}]*)[\x{100}\x{101}]`)
+// What a stray byte is marked as, by its kind: a first byte of a character, a later one, and half of a character past U+FFFF.
+const (
+	firstMark = "\u0100"
+	laterMark = "\u0101"
+	halfMark  = "\u0102"
+)
 
-var marks = strings.NewReplacer("\u0100", "", "\u0101", "")
+// cutStep is a step up with a stray byte behind it, which a server may read the path no further than. The kinds are told
+// apart since .\x80.\xe9 may lose the one between its dots and end at the other.
+var cutStep = regexp.MustCompile(`(^|[/\\])([\x00\x{100}-\x{102}]*)\.([\x00\x{100}-\x{102}]*)\.\x00*([\x{100}-\x{102}])`)
+
+var marks = strings.NewReplacer(firstMark, "", laterMark, "", halfMark, "")
 
 // overlong is ASCII in more bytes of UTF-8 than it takes, %c0%ae, as a server reads it that checks neither the length nor
 // that the later bytes are later bytes: %e0%40%ae is a dot too.
 var overlong = regexp.MustCompile(strings.NewReplacer("NONE", `\x00*[\x00@\x{80}\x{c0}]`,
 	"HIGH", `\x00*([\x00\x01@A\x{80}\x{81}\x{c0}\x{c1}])`).Replace(
-	`(?:([\x{c0}\x{c1}])|\x{e0}HIGH|\x{f0}NONEHIGH|\x{f8}NONENONEHIGH|\x{fc}NONENONENONEHIGH)\x00*([^\x00])`))
+	`(?:([\x{c0}\x{c1}])|\x{e0}HIGH|\x{f0}NONEHIGH|\x{f8}NONENONEHIGH|\x{fc}NONENONENONEHIGH)[\x00\x{102}]*([^\x00\x{102}])`))
 
 var blanks = regexp.MustCompile(`[\x00- \x7f]`)
 
@@ -414,15 +421,16 @@ func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 		add(widen(start, asLetters))
 		add(widen(start, asBytes))
 		add(widen(start, asWholeBytes))
+		add(widen(start, asHalves))
 	}
 	for _, start := range append([]string{}, texts...) {
 		for _, bytes := range []*regexp.Regexp{nil, unused, retired} {
 			kept := start
 			if bytes != nil {
-				kept = bytes.ReplaceAllString(start, "\x00")
+				kept = bytes.ReplaceAllString(start, "")
 			}
 			add(kept)
-			add(loneLeads.ReplaceAllString(kept, "\x00${1}"))
+			add(loneLeads.ReplaceAllString(kept, "${1}"))
 		}
 	}
 	for _, start := range append([]string{}, texts...) {
@@ -444,8 +452,7 @@ func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 		if held > most {
 			break
 		}
-		// Between and before the dots a stray byte is dropped alone: \xc9.\xc9.\xc9tude.pdf is a name.
-		marked := cutStep.ReplaceAllString(strays.ReplaceAllStringFunc(read, orMarked), "${1}\x00")
+		marked := cutStep.ReplaceAllStringFunc(strays.ReplaceAllStringFunc(read, orMarked), cutAt)
 		if strayless := marks.Replace(marked); !contains(texts, strayless) {
 			add(strayless)
 			reads = append(reads, reading{strayless, stepUp})
@@ -536,6 +543,34 @@ func asWholeBytes(codes []uint16) string {
 	return asBytes(utf16.Encode([]rune(whole)))
 }
 
+// asHalves is that with a mark for each half, since a server that decodes each alone may drop both.
+func asHalves(codes []uint16) string {
+	each := ""
+	for _, code := range codes {
+		if code >= 0xd800 && code <= 0xdfff {
+			each += halfMark
+		} else {
+			each += string(rune(code & 0xff))
+		}
+	}
+	return each
+}
+
+// cutAt ends a cut step where a server may end it. A server that ends at one kind of stray byte drops none of that
+// kind, so a name whose initials are all of one, \xc9.\xc9.\xc9tude.pdf, is no step.
+func cutAt(found string) string {
+	parts := cutStep.FindStringSubmatch(found)
+	if isAll(parts[2], parts[4]) && isAll(parts[3], parts[4]) {
+		return found
+	}
+	return parts[1] + "..\x00"
+}
+
+// isAll is whether a text holds this mark, and nothing else but NULs.
+func isAll(text, mark string) bool {
+	return strings.Contains(text, mark) && strings.Trim(text, "\x00"+mark) == ""
+}
+
 // blank is a text with each control character, space and DEL as a NUL, and no more of them in a row than a character has
 // bytes.
 func blank(text string) string {
@@ -548,9 +583,9 @@ func orMarked(found string) string {
 		return found
 	}
 	if found < "\u00c0" {
-		return "\u0101"
+		return laterMark
 	}
-	return "\u0100"
+	return firstMark
 }
 
 // character is the one that a match of letter spells.

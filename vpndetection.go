@@ -264,6 +264,9 @@ var letters = regexp.MustCompile(strings.ReplaceAll(letter, "N", `\x00*`))
 // strays are those characters written whole, and each byte that is part of none.
 var strays = regexp.MustCompile(strings.ReplaceAll(letter, "N", "") + `|[\x{80}-\x{ff}]`)
 
+// cutStep is a step up with a stray byte behind it, marked, which a server may read the path no further than.
+var cutStep = regexp.MustCompile(`((?:^|[/\\])\x00*\.\x00*\.\x00*)\x{100}`)
+
 // overlong is ASCII in more bytes of UTF-8 than it takes, %c0%ae, as a server reads it that checks neither the length nor
 // that the later bytes are later bytes: %e0%40%ae is a dot too.
 var overlong = regexp.MustCompile(strings.NewReplacer("NONE", `\x00*[\x00@\x{80}\x{c0}]`,
@@ -290,7 +293,7 @@ var ordinary = regexp.MustCompile(`^[!-$&-~]*$`)
 
 const (
 	rounds = 6
-	// The longest path with escapes that is read, in bytes.
+	// The longest path that is read, in bytes, unless it is plain ASCII with nothing to decode.
 	longest = 4096
 	// The most of a path's readings that is gone through together, in bytes: an interpreter takes some milliseconds over
 	// a long one.
@@ -372,7 +375,7 @@ func evasive(url *url.URL) bool {
 	return true
 }
 
-// settled is whether a path holds nothing to decode or to fold, which a name in any alphabet can say, at any length.
+// settled is whether a path holds nothing to decode or to fold, which a name in any alphabet can say.
 func settled(path string) bool {
 	if !utf8.ValidString(path) || strings.Contains(path, "%") || blanks.MatchString(path) {
 		return false
@@ -407,6 +410,7 @@ func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 	for _, start := range append([]string{}, texts...) {
 		add(widen(start, asLetters))
 		add(widen(start, asBytes))
+		add(widen(start, asWholeBytes))
 	}
 	for _, start := range append([]string{}, texts...) {
 		for _, bytes := range []*regexp.Regexp{nil, unused, retired} {
@@ -437,7 +441,9 @@ func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 		if held > most {
 			break
 		}
-		if strayless := strays.ReplaceAllStringFunc(read, orBlank); !contains(texts, strayless) {
+		// Between and before the dots a stray byte is dropped alone: \xc9.\xc9.\xc9tude.pdf is a name.
+		marked := cutStep.ReplaceAllString(strays.ReplaceAllStringFunc(read, orMarked), "${1}\x00")
+		if strayless := strings.ReplaceAll(marked, "\u0100", ""); !contains(texts, strayless) {
 			add(strayless)
 			reads = append(reads, reading{strayless, stepUp})
 		}
@@ -521,16 +527,27 @@ func asBytes(codes []uint16) string {
 	return string(each)
 }
 
+// asWholeBytes is that without the halves of characters past U+FFFF.
+func asWholeBytes(codes []uint16) string {
+	whole := []uint16{}
+	for _, code := range codes {
+		if code < 0xd800 || code > 0xdfff {
+			whole = append(whole, code)
+		}
+	}
+	return asBytes(whole)
+}
+
 // blank is a text with each control character, space and DEL as a NUL, and no more of them in a row than a character has
 // bytes.
 func blank(text string) string {
 	return manyBlanks.ReplaceAllString(blanks.ReplaceAllString(text, "\x00"), sixBlanks)
 }
 
-// orBlank is a NUL for a stray byte, and any whole character as it stands.
-func orBlank(found string) string {
+// orMarked is a mark for a stray byte, and any whole character as it stands.
+func orMarked(found string) string {
 	if utf8.RuneCountInString(found) == 1 {
-		return "\x00"
+		return "\u0100"
 	}
 	return found
 }

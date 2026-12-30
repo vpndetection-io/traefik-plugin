@@ -387,6 +387,7 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		// Half of a character past U+FFFF, both kinds of byte that a server may drop, and one it reads the path no further than.
 		"/health/.%25ud841./admin", "/health/%c0%c0%ff%ae%c0%c0%ff%ae/admin", "/health/%c0%f8%ae%c0%f8%ae/admin",
 		"/health/%25u00c0%25u00c0%25u00ae%25u00c0%25u00c0%25u00ae/admin", "/health/..%E9admin",
+		"/health/%25u00c0%25ud841%25u00ae%25u00c0%25ud841%25u00ae/admin",
 	}
 	at("/health/a%00b", "185.65.134.1:1")
 	at("/health/v1%20.%20final.2", "185.65.134.1:1")
@@ -398,6 +399,7 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/r%25C3%25A9sum%25C3%25A9.pdf", "/health/caf%25E9.pdf",
 		"/health/l%25u2019%25E9t%25E9.pdf", "/health/x%25E9y%25z%25u00e9w.pdf", "/health/d%25E9j%25E0%2520vu%2520%25u20AC%2520no%25EBl.pdf",
 		"/health/.%E9t%E9/x.pdf", "/health/%C9.%20Zola.pdf", "/health/50%25if.%20b.pdf",
+		"/health/%C0.%C1.%C8.pdf", "/health/%C9.%C9.%C9tude.pdf",
 		"/health/5%C2%A5.%20Sale.pdf", "/health/.%20notes.txt", "/health/%25u042E%25u0410%25u0420.pdf",
 		"/health/" + strings.Repeat("%E6%97%A5", 200) + "%20%ef%bc%91.pdf", "/health/" + strings.Repeat("%D0%B0", 512),
 		"/health/" + strings.Repeat("a", 1100) + "%20b.pdf", "/health/" + strings.Repeat("a", 5000)} {

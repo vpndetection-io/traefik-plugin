@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.6 - 2026-12-30
+
+### Fixes
+
+- Look up three more spellings of a path that can step out of `allowPaths`, such as `/health/.%80.%E9admin`. They were let through with no lookup, though some servers read the parent folder in them ([`9f9997d`](https://github.com/vpndetection-io/traefik-plugin/commit/9f9997d7696c9341aa9fdef23607422348efba42), [`a21e4f7`](https://github.com/vpndetection-io/traefik-plugin/commit/a21e4f71f4327360994ffdf796b03e30c7f07950))
+- Leave names of emoji written as `%ud83d%ude00` alone under `allowPaths`. One such as `😀.😀.😀x.pdf` was looked up, and its visitor could be refused ([`9f9997d`](https://github.com/vpndetection-io/traefik-plugin/commit/9f9997d7696c9341aa9fdef23607422348efba42), [`a21e4f7`](https://github.com/vpndetection-io/traefik-plugin/commit/a21e4f71f4327360994ffdf796b03e30c7f07950))
+
 ## 1.0.5 - 2026-12-30
 
 ### Fixes

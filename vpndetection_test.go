@@ -389,6 +389,10 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/%25u00c0%25u00c0%25u00ae%25u00c0%25u00c0%25u00ae/admin", "/health/..%E9admin",
 		"/health/.%80.%E9admin", "/health/%80..%E9admin", "/health/..%80admin",
 		"/health/%E9.%E9.%FFadmin", "/health/%FF.%FF.%E9admin", "/health/.%C2.%E9admin", "/health/%E9..%E9admin", "/health/.%E2%80.%E9admin", "/health/%80.%80.%E9admin",
+		"/health/%F8.%F8.%FFadmin",
+		"/health/%25uff0e%25ud83d%25ude00%25uff0e/admin",
+		"/health/%c0%ae%c0%ae%c0%c0admin",
+		"/health/%25u00ef%25ud841%25udc41%25u00bc%25u008e%25u00ef%25ud841%25udc41%25u00bc%25u008e/admin",
 		"/health/.%25ud841%25udc41./admin", "/health/..%25ud83d%25ude00admin",
 		"/health/%25u00c0%25ud841%25udc41%25u00ae%25u00c0%25ud841%25udc41%25u00ae/admin",
 		"/health/%25u00c0%25ud841%25u00ae%25u00c0%25ud841%25u00ae/admin", "/health/%25u00c0%25u00ae%25u00c0%25u00ae%25ud841x",
@@ -418,6 +422,33 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		at(target, "185.65.134."+strconv.Itoa(i+1)+":1")
 		if a.count() != i+1 {
 			t.Errorf("%s was not looked up", target)
+		}
+	}
+}
+
+func TestPathOverrideHeaders(t *testing.T) {
+	a := newAPI(t, paid)
+	handler, behind := build(t, withAPI(a, func(c *Config) {
+		c.AllowIPs, c.AllowPaths = []string{"203.0.113.7"}, []string{"/health/"}
+	}))
+	for i, name := range []string{"X-Original-URL", "X-Rewrite-Url", "X_Original_Url", "x.rewrite.url"} {
+		req := httptest.NewRequest(http.MethodGet, "/health/live", nil)
+		req.RemoteAddr = "185.65.134." + strconv.Itoa(i+1) + ":1"
+		req.Header.Set(name, "/status")
+		before := a.count()
+		behind.got = nil
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if a.count() != before+1 {
+			t.Errorf("no lookup with %s", name)
+		}
+		if behind.got == nil || behind.got.Header.Get(name) != "/status" {
+			t.Errorf("%s was lost", name)
+		}
+		req.RemoteAddr = "203.0.113.7:1"
+		before = a.count()
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if a.count() != before {
+			t.Errorf("looked up an allowed address with %s", name)
 		}
 	}
 }

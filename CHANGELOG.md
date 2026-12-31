@@ -6,7 +6,7 @@ What each release changed for you, newest first. Each line is a commit's summary
 
 ### Fixes
 
-- Check visitors even on a path in `allowPaths` when `X-Original-URL` or `X-Rewrite-URL` can send them to another page. The check also covers four more ways to write a path that can leave the allowed folder. ([`43db07a`](https://github.com/vpndetection-io/traefik-plugin/commit/43db07a4fb80d550b1563b44f965c30c4feb2e7a))
+- Check visitors even on a path in `allowPaths` when `X-Original-URL` or `X-Rewrite-URL` can send them to another page. The check also covers more ways to write a path that can leave the allowed folder ([`50d8218`](https://github.com/vpndetection-io/traefik-plugin/commit/50d821815a42e89c92277463591fcc219453001b)). ([`43db07a`](https://github.com/vpndetection-io/traefik-plugin/commit/43db07a4fb80d550b1563b44f965c30c4feb2e7a))
 
 ## 1.0.7 - 2026-12-31
 

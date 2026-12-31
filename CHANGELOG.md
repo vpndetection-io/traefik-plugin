@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.7 - 2026-12-31
+
+### Fixes
+
+- Look up one more spelling of a path that can step out of `allowPaths`, such as `/health/%E9.%E9.%FFadmin`. It was let through with no lookup, though some servers read the parent folder in it. A file name whose initials are written in KOI8-R can be looked up now too ([`dc20571`](https://github.com/vpndetection-io/traefik-plugin/commit/dc20571cd3d280029eb94823a3424de23678721e))
+
 ## 1.0.6 - 2026-12-30
 
 ### Fixes

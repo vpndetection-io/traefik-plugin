@@ -264,18 +264,20 @@ var letters = regexp.MustCompile(strings.ReplaceAll(letter, "N", `\x00*`))
 // strays are those characters written whole, and each byte that is part of none.
 var strays = regexp.MustCompile(strings.ReplaceAll(letter, "N", "") + `|[\x{80}-\x{ff}]`)
 
-// What a stray byte is marked as, by its kind: a first byte of a character, a later one, and half of a character past U+FFFF.
+// What a stray byte is marked as, by its kind: a first byte of a character, a later one, half of a character past U+FFFF, and
+// one that no character starts with any more.
 const (
 	firstMark = "\u0100"
 	laterMark = "\u0101"
 	halfMark  = "\u0102"
+	wasteMark = "\u0103"
 )
 
 // cutStep is a step up with a stray byte behind it, which a server may read the path no further than. The kinds are told
 // apart since .\x80.\xe9 may lose the one between its dots and end at the other.
-var cutStep = regexp.MustCompile(`(^|[/\\])([\x00\x{100}-\x{102}]*)\.([\x00\x{100}-\x{102}]*)\.\x00*([\x{100}-\x{102}])`)
+var cutStep = regexp.MustCompile(`(^|[/\\])([\x00\x{100}-\x{103}]*)\.([\x00\x{100}-\x{103}]*)\.\x00*([\x{100}-\x{103}])`)
 
-var marks = strings.NewReplacer(firstMark, "", laterMark, "", halfMark, "")
+var marks = strings.NewReplacer(firstMark, "", laterMark, "", halfMark, "", wasteMark, "")
 
 // overlong is ASCII in more bytes of UTF-8 than it takes, %c0%ae, as a server reads it that checks neither the length nor
 // that the later bytes are later bytes: %e0%40%ae is a dot too.
@@ -584,6 +586,9 @@ func orMarked(found string) string {
 	}
 	if found < "\u00c0" {
 		return laterMark
+	}
+	if found >= "\u00f5" {
+		return wasteMark
 	}
 	return firstMark
 }

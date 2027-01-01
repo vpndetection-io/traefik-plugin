@@ -235,16 +235,24 @@ func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
 		// Some servers route by a header instead of the request path.
 		for name := range req.Header {
 			switch strings.Map(dashed, strings.ToLower(name)) {
-			case "x-original-url", "x-rewrite-url":
+			case "x-original-url", "x-rewrite-url", "x-script-name", "script-name", "path-info":
 				return false
 			}
 		}
-		return !evasive(req.URL)
+		// A prefix that ends inside a part of a path leaves that part to be judged with what follows.
+		start := len(lastCut.FindString(prefix))
+		return !evasive(req.URL) && (start == len(prefix) || !dotted(req.URL.Path[start:]))
 	}
 	return false
 }
 
 // The patterns below read a path with each byte as a character of its own, as latin1 gives it.
+
+// lastCut is a prefix up to its last slash, written out or escaped.
+var lastCut = regexp.MustCompile(`(?is)^.*(?:[/\\]|%2f|%5c)`)
+
+// firstDot is a step in place that opens a text: only there can it finish a dot that the prefix began.
+var firstDot = regexp.MustCompile(`^\x00*\.\x00*(?:[/\\;?#]|$)`)
 
 // dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
 // the marks a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one
@@ -276,24 +284,28 @@ var letters = regexp.MustCompile(strings.ReplaceAll(letter, "N", `\x00*`))
 var strays = regexp.MustCompile(strings.ReplaceAll(letter, "N", "") + `|[\x{80}-\x{ff}]`)
 
 // What a stray byte is marked as, by its kind: a first byte of a character, a later one, half of a character past U+FFFF,
-// one that no character starts with any more, and one that none ever did.
+// a retired five- or six-byte lead, a byte that never started a character, and a lead above the Unicode limit.
 const (
-	firstMark = "\u0100"
-	laterMark = "\u0101"
-	halfMark  = "\u0102"
-	oldMark   = "\u0103"
-	wasteMark = "\u0104"
+	firstMark   = "\u0100"
+	laterMark   = "\u0101"
+	halfMark    = "\u0102"
+	oldMark     = "\u0103"
+	wasteMark   = "\u0104"
+	tooHighMark = "\u0105"
 )
 
 // cutStep is a step up with a stray byte behind it, which a server may read the path no further than. The kinds are told
 // apart since .\x80.\xe9 may lose the one between its dots and end at the other.
-var cutStep = regexp.MustCompile(`(^|[/\\])([\x00\x{100}-\x{104}]*)\.([\x00\x{100}-\x{104}]*)\.\x00*([\x{100}-\x{104}])`)
+var cutStep = regexp.MustCompile(`(^|[/\\])([\x00\x{100}-\x{105}]*)\.([\x00\x{100}-\x{105}]*)\.\x00*([\x{100}-\x{105}])`)
 
-var marks = strings.NewReplacer(firstMark, "", laterMark, "", halfMark, "", oldMark, "", wasteMark, "")
+var marks = strings.NewReplacer(firstMark, "", laterMark, "", halfMark, "", oldMark, "", wasteMark, "", tooHighMark, "")
 
 // overlong is ASCII in more bytes of UTF-8 than it takes, %c0%ae, as a server reads it that checks neither the length nor
 // that the later bytes are later bytes: %e0%40%ae is a dot too.
 var overlong = overlongTo(`\x00*[\x00@\x{80}\x{c0}]`, `\x00*([\x00\x01@A\x{80}\x{81}\x{c0}\x{c1}])`, `[^\x00\x{102}]`)
+
+// Some decoders check only the final byte.
+var overlongLast = overlongTo(`\x00*[\x00@\x{80}\x{c0}]`, `\x00*([\x00\x01@A\x{80}\x{81}\x{c0}\x{c1}])`, `[\x{80}-\x{bf}]`)
 
 // overlongAlone is that where every later byte is checked, so a stray %c0 or %e0%41 behind two dots is left for a server
 // to end at.
@@ -353,7 +365,21 @@ func evasive(url *url.URL) bool {
 	if settled(url.Path) {
 		return dots.MatchString(url.Path)
 	}
-	texts := []reading{{latin1(url.Path), dots}}
+	return readsOut(url.Path, false)
+}
+
+// dotted is whether some server reads what follows a prefix's last slash as opening with a step.
+func dotted(rest string) bool {
+	if ordinary.MatchString(rest) || settled(rest) {
+		return dots.MatchString(rest)
+	}
+	return readsOut(rest, true)
+}
+
+// readsOut decodes a path every way it can be read and looks for a step out, and with opening for a step in place at
+// its start as well.
+func readsOut(path string, opening bool) bool {
+	texts := []reading{{latin1(path), dots}}
 	seen := map[string]bool{}
 	done := 0
 	for round := 0; round < rounds; round++ {
@@ -368,7 +394,7 @@ func evasive(url *url.URL) bool {
 				return true
 			}
 			for _, read := range reads {
-				if read.step.MatchString(read.text) {
+				if read.step.MatchString(read.text) || (opening && firstDot.MatchString(read.text)) {
 					return true
 				}
 				// Without a percent sign, no later round reads it any other way.
@@ -472,6 +498,7 @@ func readingsOf(text string, step *regexp.Regexp, most int) []reading {
 		folded := fold(start.text)
 		add(folded, start.step)
 		add(cutShort(folded, overlong), start.step)
+		add(cutShort(folded, overlongLast), start.step)
 		add(cutShort(folded, overlongAlone), start.step)
 	}
 	for _, read := range append([]reading{}, reads...) {
@@ -644,6 +671,9 @@ func orMarked(found string) string {
 	}
 	if found < "\u00f5" {
 		return firstMark
+	}
+	if found < "\u00f8" {
+		return tooHighMark
 	}
 	if found < "\u00fe" {
 		return oldMark

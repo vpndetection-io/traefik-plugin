@@ -391,6 +391,7 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 		"/health/%E9.%E9.%FFadmin", "/health/%FF.%FF.%E9admin", "/health/.%C2.%E9admin", "/health/%E9..%E9admin", "/health/.%E2%80.%E9admin", "/health/%80.%80.%E9admin",
 		"/health/%F8.%F8.%FFadmin",
 		"/health/%F5.%F5.%FFadmin",
+		"/health/%e0%40%ae%e0%40%ae%c0admin", "/health/%F8.%F8.%F5admin",
 		"/health/%25uff0e%25ud83d%25ude00%25uff0e/admin",
 		"/health/%25uff0e%25uff0e%25ud83d%25ude00admin",
 		"/health/%c0%ae%c0%ae%c0%c0admin",
@@ -430,12 +431,41 @@ func TestWhoIsNotLookedUp(t *testing.T) {
 	}
 }
 
+func TestAnAllowedPathThatEndsInsideAPart(t *testing.T) {
+	a := newAPI(t, paid)
+	handler, _ := build(t, withAPI(a, func(c *Config) {
+		c.AllowPaths = []string{"/files/.", "/files/%u002e", "/files/v1."}
+	}))
+	asked := 0
+	at := func(target string) {
+		asked++
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.RemoteAddr = "185.65.134." + strconv.Itoa(asked) + ":1"
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for _, target := range []string{"/files/.a/%25C9./x.pdf", "/files/v1.2/%25C9./x.pdf", "/files/.htaccess",
+		"/files/.%20notes.txt", "/files/.well-known/x", "/files/...x"} {
+		at(target)
+	}
+	if a.count() != 0 {
+		t.Errorf("%d lookups of names that lead nowhere else", a.count())
+	}
+	for i, target := range []string{"/files/%25u002e%25ud83d%25ude00/secret", "/files/.%25ud83d%25ude00/secret",
+		"/files/..%00x", "/files/..%20x", "/files/../admin", "/files/%2e./admin", "/files/.."} {
+		at(target)
+		if a.count() != i+1 {
+			t.Errorf("%s was not looked up", target)
+		}
+	}
+}
+
 func TestPathOverrideHeaders(t *testing.T) {
 	a := newAPI(t, paid)
 	handler, behind := build(t, withAPI(a, func(c *Config) {
 		c.AllowIPs, c.AllowPaths = []string{"203.0.113.7"}, []string{"/health/"}
 	}))
-	for i, name := range []string{"X-Original-URL", "X-Rewrite-Url", "X_Original_Url", "x.rewrite.url"} {
+	for i, name := range []string{"X-Original-URL", "X-Rewrite-Url", "X_Original_Url", "x.rewrite.url", "X-Script-Name",
+		"x_script.name", "Script-Name", "SCRIPT_NAME", "PATH_INFO", "Path-Info"} {
 		req := httptest.NewRequest(http.MethodGet, "/health/live", nil)
 		req.RemoteAddr = "185.65.134." + strconv.Itoa(i+1) + ":1"
 		req.Header.Set(name, "/status")

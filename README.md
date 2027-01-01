@@ -183,7 +183,7 @@ A signal that nothing answers never matches, and Traefik's output says so once a
 | `cacheTtl` | `3600` | how many seconds an answer is kept |
 | `cacheSize` | `10000` | how many addresses' answers are kept |
 
-If a request carries `X-Original-URL`, `X-Rewrite-URL`, `X-Script-Name`, `SCRIPT_NAME` or `PATH_INFO`, your server may serve a different page. In that case `allowPaths` doesn't skip the check. An address in `allowIps` still goes through.
+If a request carries `X-Original-URL`, `X-Rewrite-URL`, `X-Script-Name`, `SCRIPT_NAME` or `PATH_INFO`, your server may serve a different page. In that case `allowPaths` doesn't skip the check. An address in `allowIps` still goes through. That holds whoever set the header, so list this middleware before one of yours that adds it.
 
 If a setting is wrong, Traefik doesn't load the middleware and answers every router that names it with a `404`. Its log says which setting.
 

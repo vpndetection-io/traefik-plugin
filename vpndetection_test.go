@@ -459,6 +459,19 @@ func TestAnAllowedPathThatEndsInsideAPart(t *testing.T) {
 	}
 }
 
+func TestAllowedPathsInEitherOrder(t *testing.T) {
+	for _, prefixes := range [][]string{{"/files/.", "/files/"}, {"/files/", "/files/."}} {
+		a := newAPI(t, paid)
+		handler, _ := build(t, withAPI(a, func(c *Config) { c.AllowPaths = prefixes }))
+		req := httptest.NewRequest(http.MethodGet, "/files/.%25ud83d%25ude00/x", nil)
+		req.RemoteAddr = "185.65.134.1:1"
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if a.count() != 0 {
+			t.Errorf("%v: looked up a path that one of them covers", prefixes)
+		}
+	}
+}
+
 func TestPathOverrideHeaders(t *testing.T) {
 	a := newAPI(t, paid)
 	handler, behind := build(t, withAPI(a, func(c *Config) {

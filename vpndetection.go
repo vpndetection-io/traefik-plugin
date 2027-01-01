@@ -239,9 +239,15 @@ func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
 				return false
 			}
 		}
-		// A prefix that ends inside a part of a path leaves that part to be judged with what follows.
+		if evasive(req.URL) {
+			return false
+		}
+		// A prefix that ends inside a part of a path leaves that part to be judged with what follows. Where it's no match,
+		// another prefix may still cover the path.
 		start := len(lastCut.FindString(prefix))
-		return !evasive(req.URL) && (start == len(prefix) || !dotted(req.URL.Path[start:]))
+		if start == len(prefix) || !dotted(req.URL.Path[start:]) {
+			return true
+		}
 	}
 	return false
 }

@@ -245,7 +245,11 @@ func (m *middleware) allowed(ip net.IP, req *http.Request) bool {
 		// A prefix that ends inside a part of a path leaves that part to be judged with what follows. Where it's no match,
 		// another prefix may still cover the path.
 		start := len(lastCut.FindString(prefix))
-		if start == len(prefix) || !dotted(req.URL.Path[start:]) {
+		if start == len(prefix) {
+			return true
+		}
+		// What follows is judged alone as well: to a server that puts a folder in the place of /assets, ../admin is all of it.
+		if !leadsOut(req.URL.Path[len(prefix):], false) && !leadsOut(req.URL.Path[start:], true) {
 			return true
 		}
 	}
@@ -260,11 +264,22 @@ var lastCut = regexp.MustCompile(`(?is)^.*(?:[/\\]|%2f|%5c)`)
 // firstDot is a step in place that opens a text: only there can it finish a dot that the prefix began.
 var firstDot = regexp.MustCompile(`^\x00*\.\x00*(?:[/\\;?#]|$)`)
 
+// A NUL behind that same dot ends the path for some servers, with or without what one may drop in between: a space, a control
+// character or a stray byte. cutDot finds it in the path as it came, and cutDotEscaped in a later reading, where a bare NUL can
+// stand for a space.
+const droppable = `(?:[\x{01}-\x{20}\x{7f}-\x{ff}]|%(?:[01][0-9a-f]|20|7f|[89a-f][0-9a-f]|u[0-9a-f]{4}))*`
+
+var cutDot = regexp.MustCompile(`(?i)^(?:\.|%2e|%u002e)` + droppable + `(?:\x00|\x{c0}\x{80}|\x{e0}\x{80}\x{80})`)
+
+var cutDotEscaped = regexp.MustCompile(`(?i)^(?:\.|%2e|%u002e)` + droppable + `(?:%00|%u0000|%c0%80|%e0%80%80)`)
+
 // dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
 // the marks a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one
 // server and the end of the path to another, so any number may stand between two characters and after the last. After a lone
-// dot it is no end, since ". Notes.txt" steps nowhere.
-var dots = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*(?:\.\x00*(?:[/\\;?#\x00]|$)|[/\\;?#]|$)`)
+// dot it is no end, since ". Notes.txt" steps nowhere. A name that ends in two dots counts too: a server that puts a folder in
+// the place of /assets opens the one above it for /assets../admin.
+var dots = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*(?:\.\x00*(?:[/\\;?#\x00]|$)|[/\\;?#]|$)|` +
+	`[^./\\\x00]\x00*\.\x00*\.\x00*(?:[/\\;?#]|$)`)
 
 var escape = regexp.MustCompile(`(?i)%\x00*([0-9a-f])\x00*([0-9a-f])`)
 
@@ -374,12 +389,15 @@ func evasive(url *url.URL) bool {
 	return readsOut(url.Path, false)
 }
 
-// dotted is whether some server reads what follows a prefix's last slash as opening with a step.
-func dotted(rest string) bool {
+// leadsOut is whether some server finds a step out in a part of a path, and with opening, one that the prefix began.
+func leadsOut(rest string, opening bool) bool {
 	if ordinary.MatchString(rest) || settled(rest) {
 		return dots.MatchString(rest)
 	}
-	return readsOut(rest, true)
+	if opening && cutDot.MatchString(latin1(rest)) {
+		return true
+	}
+	return readsOut(rest, opening)
 }
 
 // readsOut decodes a path every way it can be read and looks for a step out, and with opening for a step in place at
@@ -400,7 +418,7 @@ func readsOut(path string, opening bool) bool {
 				return true
 			}
 			for _, read := range reads {
-				if read.step.MatchString(read.text) || (opening && firstDot.MatchString(read.text)) {
+				if read.step.MatchString(read.text) || (opening && (firstDot.MatchString(read.text) || cutDotEscaped.MatchString(read.text))) {
 					return true
 				}
 				// Without a percent sign, no later round reads it any other way.

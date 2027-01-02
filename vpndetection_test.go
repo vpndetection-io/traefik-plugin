@@ -444,17 +444,45 @@ func TestAnAllowedPathThatEndsInsideAPart(t *testing.T) {
 		handler.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	for _, target := range []string{"/files/.a/%25C9./x.pdf", "/files/v1.2/%25C9./x.pdf", "/files/.htaccess",
-		"/files/.%20notes.txt", "/files/.well-known/x", "/files/...x"} {
+		"/files/.%20notes.txt", "/files/.%20off%25.txt", "/files/.well-known/x", "/files/...x"} {
 		at(target)
 	}
 	if a.count() != 0 {
 		t.Errorf("%d lookups of names that lead nowhere else", a.count())
 	}
 	for i, target := range []string{"/files/%25u002e%25ud83d%25ude00/secret", "/files/.%25ud83d%25ude00/secret",
-		"/files/..%00x", "/files/..%20x", "/files/../admin", "/files/%2e./admin", "/files/.."} {
+		"/files/..%00x", "/files/..%20x", "/files/../admin", "/files/%2e./admin", "/files/..",
+		"/files/.%00x", "/files/.%2500x", "/files/%25u002e%00x", "/files/.%20%00x", "/files/.%80%00x", "/files/.%C0%80x",
+		"/files/.%25C0%2580x", "/files/.%E2%80%8B%00x"} {
 		at(target)
 		if a.count() != i+1 {
 			t.Errorf("%s was not looked up", target)
+		}
+	}
+}
+
+func TestAnAllowedPathThatEndsInAName(t *testing.T) {
+	a := newAPI(t, paid)
+	handler, _ := build(t, withAPI(a, func(c *Config) { c.AllowPaths = []string{"/assets"} }))
+	asked := 0
+	at := func(target string) {
+		asked++
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.RemoteAddr = "185.65.134." + strconv.Itoa(asked) + ":1"
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for _, target := range []string{"/assets", "/assets/app.js", "/assets-v2/app.js", "/assets.json", "/assets/caf%C3%A9.png",
+		"/assets/wait.../a", "/assets/hm..%20a.txt", "/assets/a..b/c"} {
+		at(target)
+		if a.count() != 0 {
+			t.Fatalf("%s was looked up", target)
+		}
+	}
+	for i, target := range []string{"/assets../admin", "/assets..%2Fadmin", "/assets%2e%2e/admin", "/assets/../admin",
+		"/assets..", "/assets-v2../admin", "/assets/img../admin", "/assets/img..;/admin", "/assets..%E9/admin"} {
+		at(target)
+		if a.count() != i+1 {
+			t.Fatalf("%s was not looked up", target)
 		}
 	}
 }

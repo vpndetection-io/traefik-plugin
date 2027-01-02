@@ -453,7 +453,7 @@ func TestAnAllowedPathThatEndsInsideAPart(t *testing.T) {
 	for i, target := range []string{"/files/%25u002e%25ud83d%25ude00/secret", "/files/.%25ud83d%25ude00/secret",
 		"/files/..%00x", "/files/..%20x", "/files/../admin", "/files/%2e./admin", "/files/..",
 		"/files/.%00x", "/files/.%2500x", "/files/%25u002e%00x", "/files/.%20%00x", "/files/.%80%00x", "/files/.%C0%80x",
-		"/files/.%25C0%2580x", "/files/.%E2%80%8B%00x"} {
+		"/files/.%25C0%2580x", "/files/.%C0%2580x", "/files/.%2520%00x", "/files/.%F0%80%80%80x", "/files/.%E2%80%8B%00x"} {
 		at(target)
 		if a.count() != i+1 {
 			t.Errorf("%s was not looked up", target)
@@ -479,7 +479,8 @@ func TestAnAllowedPathThatEndsInAName(t *testing.T) {
 		}
 	}
 	for i, target := range []string{"/assets../admin", "/assets..%2Fadmin", "/assets%2e%2e/admin", "/assets/../admin",
-		"/assets..", "/assets-v2../admin", "/assets/img../admin", "/assets/img..;/admin", "/assets..%E9/admin"} {
+		"/assets..", "/assets-v2../admin", "/assets/img../admin", "/assets/img..;/admin", "/assets..%E9/admin", "/assets/img..%E9/admin",
+		"/assets-v2..%E9/admin", "/assets/img.%80./admin", "/assets/img..%00x", "/assets/img..%2500x", "/assets-v2..%00x"} {
 		at(target)
 		if a.count() != i+1 {
 			t.Fatalf("%s was not looked up", target)

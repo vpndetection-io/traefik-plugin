@@ -264,14 +264,24 @@ var lastCut = regexp.MustCompile(`(?is)^.*(?:[/\\]|%2f|%5c)`)
 // firstDot is a step in place that opens a text: only there can it finish a dot that the prefix began.
 var firstDot = regexp.MustCompile(`^\x00*\.\x00*(?:[/\\;?#]|$)`)
 
-// A NUL behind that same dot ends the path for some servers, with or without what one may drop in between: a space, a control
-// character or a stray byte. cutDot finds it in the path as it came, and cutDotEscaped in a later reading, where a bare NUL can
-// stand for a space.
-const droppable = `(?:[\x{01}-\x{20}\x{7f}-\x{ff}]|%(?:[01][0-9a-f]|20|7f|[89a-f][0-9a-f]|u[0-9a-f]{4}))*`
+// A NUL ends the path for some servers, behind that same dot or behind the two dots that end a name, with or without what one
+// may drop in between: a space, a control character or a stray byte. cutDot and cutName find it in the path as it came, and
+// cutDotEscaped and cutNameEscaped in a later reading, where a bare NUL can stand for a space. Each part may be encoded more
+// often than the next.
+const (
+	oneDot     = `(?:\.|%(?:25)*(?:2e|u002e))`
+	droppable  = `(?:[\x{00}-\x{20}\x{7f}-\x{ff}]|%(?:25)*(?:[01][0-9a-f]|20|7f|[89a-f][0-9a-f]|u[0-9a-f]{4}))*`
+	laterByte  = `(?:\x{80}|%(?:25)*80)`
+	escapedNul = `%(?:25)*(?:00|u[0-9a-f]{2}00)|(?:\x{c0}|%(?:25)*c0)` + laterByte + `|(?:\x{e0}|%(?:25)*e0)` + laterByte + `{2}|(?:\x{f0}|%(?:25)*f0)` +
+		laterByte + `{3}|(?:\x{f8}|%(?:25)*f8)` + laterByte + `{4}|(?:\x{fc}|%(?:25)*fc)` + laterByte + `{5}`
+)
 
-var cutDot = regexp.MustCompile(`(?i)^(?:\.|%2e|%u002e)` + droppable + `(?:\x00|\x{c0}\x{80}|\x{e0}\x{80}\x{80})`)
-
-var cutDotEscaped = regexp.MustCompile(`(?i)^(?:\.|%2e|%u002e)` + droppable + `(?:%00|%u0000|%c0%80|%e0%80%80)`)
+var (
+	cutDot         = regexp.MustCompile(`(?i)^` + oneDot + droppable + `(?:\x00|` + escapedNul + `)`)
+	cutDotEscaped  = regexp.MustCompile(`(?i)^` + oneDot + droppable + `(?:` + escapedNul + `)`)
+	cutName        = regexp.MustCompile(`(?i)[^./\\]` + oneDot + `{2}` + droppable + `(?:\x00|` + escapedNul + `)`)
+	cutNameEscaped = regexp.MustCompile(`(?i)[^./\\]` + oneDot + `{2}` + droppable + `(?:` + escapedNul + `)`)
+)
 
 // dots is a step up or in place, with either slash, with the semicolon a Java server ends a part of a path at, and with
 // the marks a path itself ends at. A NUL stands here for any control character, space, DEL or stray byte: nothing to one
@@ -285,7 +295,8 @@ var escape = regexp.MustCompile(`(?i)%\x00*([0-9a-f])\x00*([0-9a-f])`)
 
 // stepUp is a step up alone, for a text read more loosely: \xc9./x with its stray byte out is no step in place, nor is
 // 50%if./b, where %if is a slash to a decoder that counts on past F.
-var stepUp = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*\.\x00*(?:[/\\;?#\x00]|$)`)
+var stepUp = regexp.MustCompile(`(?:^|[/\\])\x00*\.\x00*\.\x00*(?:[/\\;?#\x00]|$)|` +
+	`[^./\\\x00]\x00*\.\x00*\.\x00*(?:[/\\;?#]|$)`)
 
 // wideEscapes are %u002e, several together, since a character past U+FFFF is written as two.
 var wideEscapes = regexp.MustCompile(`(?i)(?:%\x00*u(?:\x00*[0-9a-f]){4})+`)
@@ -403,6 +414,9 @@ func leadsOut(rest string, opening bool) bool {
 // readsOut decodes a path every way it can be read and looks for a step out, and with opening for a step in place at
 // its start as well.
 func readsOut(path string, opening bool) bool {
+	if cutName.MatchString(latin1(path)) {
+		return true
+	}
 	texts := []reading{{latin1(path), dots}}
 	seen := map[string]bool{}
 	done := 0
@@ -418,7 +432,8 @@ func readsOut(path string, opening bool) bool {
 				return true
 			}
 			for _, read := range reads {
-				if read.step.MatchString(read.text) || (opening && (firstDot.MatchString(read.text) || cutDotEscaped.MatchString(read.text))) {
+				if read.step.MatchString(read.text) || cutNameEscaped.MatchString(read.text) ||
+					(opening && (firstDot.MatchString(read.text) || cutDotEscaped.MatchString(read.text))) {
 					return true
 				}
 				// Without a percent sign, no later round reads it any other way.

@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.10 - 2027-01-02
+
+### Fixes
+
+- Check visitors who ask for `/assets../admin` when `allowPaths` names `/assets`. A service that maps the path to a folder can open the one above it. A folder name further down that ends in two dots counts too, and so do more ways to end a path early, such as `/files/.%00x`. ([`8f4f82c`](https://github.com/vpndetection-io/traefik-plugin/commit/8f4f82cb853cacc30da05cc6f31c192305bca944)) ([`3f4baac`](https://github.com/vpndetection-io/traefik-plugin/commit/3f4baaccc2ba1edb7298d0c84adb8ee1a2076984))
+
 ## 1.0.9 - 2027-01-01
 
 ### Fixes
